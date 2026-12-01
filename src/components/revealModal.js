@@ -84,7 +84,7 @@ export async function openSecretSantaRevealModal(currentUserOrCallback, maybeCal
     recipientId = currentUser.recipientId || (currentUser.assignedRecipient && (currentUser.assignedRecipient.recipient_participant_id || currentUser.assignedRecipient.participantId)) || currentUser.participantId;
   }
   if (!recipientId) {
-    recipientId = 'SS101';
+    recipientId = 'SPC';
   }
 
   // ==========================================================================
@@ -119,7 +119,7 @@ export async function openSecretSantaRevealModal(currentUserOrCallback, maybeCal
 
         <div class="participant-id-card-box" style="width: 100% !important; display: block !important; box-sizing: border-box !important; background: linear-gradient(135deg, rgba(212, 175, 55, 0.2), rgba(0, 0, 0, 0.65)); border: 2px dashed var(--color-gold-champagne); border-radius: 14px; padding: 1.75rem 1.25rem; margin: 0 0 1.5rem 0; box-shadow: 0 0 30px rgba(212, 175, 55, 0.25), inset 0 0 25px rgba(212, 175, 55, 0.15); position: relative; overflow: hidden; text-align: center; animation: idCardPop 0.6s cubic-bezier(0.16, 1, 0.3, 1);">
           <div class="participant-id-label" style="display: block !important; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 2px; color: var(--color-gold-champagne); margin-bottom: 0.45rem; font-weight: 600; text-align: center;">
-            Assigned Participant ID
+            Assigned Official SPC ID
           </div>
           <div class="participant-id-code-display" style="display: block !important; font-family: monospace; font-size: clamp(2.4rem, 8vw, 3.4rem); font-weight: 700; color: #ffffff; letter-spacing: clamp(3px, 1.5vw, 6px); text-shadow: 0 0 30px rgba(254, 240, 138, 1), 0 0 45px rgba(234, 179, 8, 0.85); margin: 0.4rem 0; line-height: 1.1; text-align: center;">
             ${recipientId}
@@ -199,7 +199,7 @@ export async function openSecretSantaRevealModal(currentUserOrCallback, maybeCal
                 Loading...
               </div>
               <div id="recipient-details" style="font-size: 0.85rem; color: #475569; margin-top: 0.2rem;">
-                Ticket #${recipientId}
+                SPC ID: ${recipientId}
               </div>
             </div>
 
@@ -279,7 +279,7 @@ export async function openSecretSantaRevealModal(currentUserOrCallback, maybeCal
         }
 
         document.getElementById('recipient-full-name').textContent = recipient.fullName;
-        document.getElementById('recipient-details').textContent = `${recipient.department || 'Faculty'} • Ticket #${recipient.participantId}`;
+        document.getElementById('recipient-details').textContent = `${recipient.department || 'Faculty'} • SPC ID: ${recipient.participantId}`;
         document.getElementById('recipient-wishlist-text').textContent = `"${recipient.giftPreference || 'Holiday surprise for a wonderful colleague!'}"`;
 
         // Confetti explosion (Gold, Ruby, Emerald, Snow White)
@@ -329,7 +329,7 @@ export async function openSecretSantaRevealModal(currentUserOrCallback, maybeCal
             currentUser.assignedRecipient = recipient;
           }
           document.getElementById('recipient-full-name').textContent = recipient.fullName;
-          document.getElementById('recipient-details').textContent = `${recipient.department || 'Faculty'} • Ticket #${recipient.participantId}`;
+          document.getElementById('recipient-details').textContent = `${recipient.department || 'Faculty'} • SPC ID: ${recipient.participantId}`;
           document.getElementById('recipient-wishlist-text').textContent = `"${recipient.giftPreference || 'Holiday surprise for a wonderful colleague!'}"`;
           confetti({
             particleCount: 110,

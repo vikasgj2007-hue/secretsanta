@@ -24,7 +24,7 @@ router.get('/stage1-recipient-id', requireParticipant, async (req, res) => {
 
     // 2. Fetch the assigned recipient's ID from permanent database assignments
     const assignRes = await query(
-      `SELECT r.participant_id
+      `SELECT COALESCE(r.spc_id, r.participant_id) as participant_id
        FROM assignments a
        JOIN participants r ON a.recipient_id = r.id
        WHERE a.event_id = 'evergreen_2026' AND a.giver_id = $1`,
@@ -79,7 +79,7 @@ router.post('/stage2-recipient-identity', requireParticipant, async (req, res) =
 
     // 2. Fetch complete recipient identity from permanent database assignments
     const assignRes = await query(
-      `SELECT r.participant_id, r.full_name, r.department, r.gift_preference
+      `SELECT COALESCE(r.spc_id, r.participant_id) as participant_id, r.full_name, r.department, r.gift_preference
        FROM assignments a
        JOIN participants r ON a.recipient_id = r.id
        WHERE a.event_id = 'evergreen_2026' AND a.giver_id = $1`,

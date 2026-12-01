@@ -167,9 +167,9 @@ class AppCoordinator {
   }
 
   async renderLandingView() {
-    const event = await databaseService.getEventState();
-    const participants = await databaseService.getParticipants();
-    const isRegistrationOpen = event.registrationOpen !== false;
+    const statusData = await databaseService.getPublicStatus();
+    const isEventActive = (statusData.eventStatus || '').toLowerCase() === 'active';
+    const facultyCount = statusData.facultyCount || 0;
 
     this.mainContent.innerHTML = `
       <section class="landing-section">
@@ -191,19 +191,16 @@ class AppCoordinator {
           </p>
 
           <div class="hero-actions" style="display: flex; justify-content: center; gap: 1.25rem; flex-wrap: wrap;">
-            <button id="btn-hero-login" class="btn btn-primary" style="font-size: 1.1rem; padding: 0.85rem 2.5rem; letter-spacing: 1.5px; box-shadow: 0 0 25px rgba(212, 175, 55, 0.5);">
+            <button id="btn-hero-login" class="btn btn-primary" style="font-size: 1.1rem; padding: 0.85rem 2.75rem; letter-spacing: 1.5px; box-shadow: 0 0 25px rgba(212, 175, 55, 0.5);">
               LOGIN
-            </button>
-            <button id="btn-hero-register" class="btn btn-secondary" style="font-size: 1.1rem; padding: 0.85rem 2.5rem; letter-spacing: 1.5px;">
-              REGISTER
             </button>
           </div>
 
           <div class="event-status-pill" style="margin-top: 2rem;">
-            <span class="status-dot-pulse ${isRegistrationOpen ? '' : 'closed'}"></span>
+            <span class="status-dot-pulse ${isEventActive ? '' : 'closed'}"></span>
             <span>
-              Registration: <strong style="color: ${isRegistrationOpen ? '#22c55e' : '#f59e0b'};">${isRegistrationOpen ? 'OPEN' : 'CLOSED'}</strong>
-              • ${participants.length} Faculty Members Joined
+              Event Status: <strong style="color: ${isEventActive ? '#22c55e' : '#f59e0b'};">${isEventActive ? 'LIVE' : 'PREPARING'}</strong>
+              • ${facultyCount} Faculty Members Joined
             </span>
           </div>
 
@@ -214,22 +211,10 @@ class AppCoordinator {
       </section>
     `;
 
-    // Attach Landing Button Listeners
+    // Attach Landing Button Listener
     const loginBtn = document.getElementById('btn-hero-login');
     if (loginBtn) {
       loginBtn.addEventListener('click', () => openAuthModal('login'));
-    }
-
-    const regBtn = document.getElementById('btn-hero-register');
-    if (regBtn) {
-      regBtn.addEventListener('click', () => {
-        if (isRegistrationOpen) {
-          openAuthModal('register');
-        } else {
-          showToast('Registration is closed. Please log in with your Participant ID.', 'info');
-          openAuthModal('login');
-        }
-      });
     }
   }
 
@@ -239,12 +224,13 @@ class AppCoordinator {
       // Re-render landing status badge
       const pill = document.querySelector('.event-status-pill');
       if (pill) {
-        databaseService.getParticipants().then(p => {
+        databaseService.getPublicStatus().then(statusData => {
+          const isEventActive = (statusData.eventStatus || eventState.status || '').toLowerCase() === 'active';
           pill.innerHTML = `
-            <span class="status-dot-pulse ${eventState.registrationOpen ? '' : 'closed'}"></span>
+            <span class="status-dot-pulse ${isEventActive ? '' : 'closed'}"></span>
             <span>
-              Registration: <strong style="color: ${eventState.registrationOpen ? '#22c55e' : '#f59e0b'};">${eventState.registrationOpen ? 'OPEN' : 'CLOSED'}</strong>
-              • ${p.length} Faculty Members Joined
+              Event Status: <strong style="color: ${isEventActive ? '#22c55e' : '#f59e0b'};">${isEventActive ? 'LIVE' : 'PREPARING'}</strong>
+              • ${statusData.facultyCount || 0} Faculty Members Joined
             </span>
           `;
         });

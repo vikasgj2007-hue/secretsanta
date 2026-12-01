@@ -246,7 +246,7 @@ class TrainJourneyController {
               <div style="font-size: 1.15rem; font-weight: 700; color: #ffffff;">${currentUser.fullName || currentUser.name}</div>
             </div>
             <div style="text-align: right;">
-              <div style="font-size: 11px; text-transform: uppercase; color: #fef08a;">Ticket Number</div>
+              <div style="font-size: 11px; text-transform: uppercase; color: #fef08a;">Official SPC ID</div>
               <div style="font-family: monospace; font-size: 1.3rem; font-weight: 700; color: #fde047; letter-spacing: 2px;">
                 ${currentUser.participantId || currentUser.participantNumber}
               </div>

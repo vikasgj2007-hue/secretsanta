@@ -1,6 +1,6 @@
 /* ==========================================================================
    AUTHENTICATION SERVICE
-   Connects to Node.js + Express backend session endpoints with real Supabase authentication
+   Connects to Node.js + Express backend session endpoints with PostgreSQL
    ========================================================================== */
 
 class AuthService {
@@ -20,10 +20,12 @@ class AuthService {
       if (res.ok) {
         const data = await res.json();
         if (data.authenticated && data.user) {
+          const officialSpcId = data.user.spc_id || data.user.participant_id;
           this.currentUser = {
             id: data.user.id,
-            participantId: data.user.participant_id,
-            participantNumber: data.user.participant_id,
+            participantId: officialSpcId,
+            spcId: officialSpcId,
+            participantNumber: officialSpcId,
             name: data.user.full_name,
             email: data.user.email,
             department: data.user.department,
@@ -49,149 +51,33 @@ class AuthService {
   }
 
   notifyAuthListeners() {
-    this.authListeners.forEach(cb => {
+    this.authListeners.forEach((cb) => {
       try { cb(this.currentUser); } catch (e) { console.error(e); }
     });
   }
 
   /**
-   * Request Email OTP for Registration
+   * Faculty Login using Name or Email Address & Official SPC ID (Password)
    */
-  async requestRegistrationOtp(fullName, email, password, confirmPassword, giftPreference = '', department = '') {
-    const res = await fetch('/api/auth/register-request-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        fullName,
-        email,
-        password,
-        confirmPassword,
-        giftPreference,
-        department,
-      }),
-    });
-
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Failed to request verification code.');
-    }
-    return data;
-  }
-
-  /**
-   * Verify Email OTP and Create Participant Account
-   */
-  async verifyRegistrationOtp(email, otp) {
-    const res = await fetch('/api/auth/verify-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ email, otp }),
-    });
-
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      const err = new Error(data.message || 'OTP verification failed.');
-      err.data = data;
-      throw err;
-    }
-
-    if (data.user) {
-      this.currentUser = {
-        id: data.user.id,
-        participantId: data.user.participantId,
-        participantNumber: data.user.participantId,
-        name: data.user.fullName,
-        email: data.user.email,
-        department: data.user.department,
-        giftPreference: data.user.giftPreference,
-        role: 'faculty',
-      };
-      this.notifyAuthListeners();
-    }
-
-    return data;
-  }
-
-  /**
-   * Resend Email OTP (with 60-second cooldown enforcement)
-   */
-  async resendRegistrationOtp(email) {
-    const res = await fetch('/api/auth/resend-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ email }),
-    });
-
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Failed to resend code.');
-    }
-    return data;
-  }
-
-  /**
-   * Faculty Registration via Backend API (Fallback)
-   */
-  async register(fullName, email, password, confirmPassword, giftPreference = '', department = '') {
-    const res = await fetch('/api/auth/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        fullName,
-        email,
-        password,
-        confirmPassword,
-        giftPreference,
-        department,
-      }),
-    });
-
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Registration failed. Please check your details.');
-    }
-
-    if (data.user) {
-      this.currentUser = {
-        id: data.user.id,
-        participantId: data.user.participantId,
-        participantNumber: data.user.participantId,
-        name: data.user.fullName,
-        email: data.user.email,
-        department: data.user.department,
-        giftPreference: data.user.giftPreference,
-        role: 'faculty',
-      };
-      this.notifyAuthListeners();
-    }
-
-    return data;
-  }
-
-  /**
-   * Faculty Login using Participant ID (e.g. SS101) & Password
-   */
-  async login(participantId, password) {
+  async login(identifier, password) {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ participantId, password }),
+      body: JSON.stringify({ identifier, password }),
     });
 
     const data = await res.json();
     if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Invalid Participant ID or Password.');
+      throw new Error(data.message || 'Invalid Name/Email or official SPC ID password.');
     }
 
+    const officialSpcId = data.user.spcId || data.user.participantId;
     this.currentUser = {
       id: data.user.id,
-      participantId: data.user.participantId,
-      participantNumber: data.user.participantId,
+      participantId: officialSpcId,
+      spcId: officialSpcId,
+      participantNumber: officialSpcId,
       name: data.user.fullName,
       email: data.user.email,
       department: data.user.department,
@@ -235,8 +121,8 @@ class AuthService {
    */
   async logout() {
     try {
-      const endpoint = (this.currentUser && this.currentUser.role === 'admin') 
-        ? '/api/admin/logout' 
+      const endpoint = (this.currentUser && this.currentUser.role === 'admin')
+        ? '/api/admin/logout'
         : '/api/auth/logout';
       await fetch(endpoint, {
         method: 'POST',

@@ -9,7 +9,7 @@ export function requireParticipant(req, res, next) {
   }
   return res.status(401).json({
     success: false,
-    message: 'Authentication required. Please log in with your Participant ID.',
+    message: 'Authentication required. Please log in with your Name or Email and official SPC ID.',
   });
 }
 

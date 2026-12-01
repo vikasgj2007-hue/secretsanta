@@ -72,6 +72,27 @@ class DatabaseService {
   }
 
   /**
+   * Fetches public non-PII event status and faculty count for landing page
+   */
+  async getPublicStatus() {
+    try {
+      const res = await fetch('/api/auth/status', { credentials: 'include' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        return data;
+      }
+    } catch (e) {
+      // Fallback silently
+    }
+    return {
+      registrationStatus: 'open',
+      eventStatus: 'pending',
+      drawLocked: false,
+      facultyCount: 0,
+    };
+  }
+
+  /**
    * Fetches participant dashboard payload
    */
   async getDashboardData() {
@@ -137,10 +158,64 @@ class DatabaseService {
   }
 
   async getParticipants() {
-    const res = await fetch('/api/admin/registrations', { credentials: 'include' });
+    const res = await fetch('/api/admin/faculty', { credentials: 'include' });
     if (!res.ok) return [];
     const data = await res.json().catch(() => ({}));
     return data.participants || [];
+  }
+
+  async previewFacultyCsv(csvContent, fileName = '') {
+    const res = await fetch('/api/admin/faculty/import/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ csvContent, fileName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to parse faculty CSV.');
+    }
+    return data;
+  }
+
+  async confirmFacultyCsv(csvContent, fileName = '') {
+    const res = await fetch('/api/admin/faculty/import/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ csvContent, fileName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to import faculty CSV records.');
+    }
+    return data;
+  }
+
+  async updateFaculty(id, payload) {
+    const res = await fetch(`/api/admin/faculty/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to update faculty details.');
+    }
+    return data;
+  }
+
+  async deleteFaculty(id) {
+    const res = await fetch(`/api/admin/faculty/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to remove faculty record.');
+    }
+    return data;
   }
 
   async getAssignments() {

@@ -42,7 +42,7 @@ export async function renderDashboard(container, currentUser) {
           </div>
           <h1 style="margin: 0.25rem 0;">Welcome aboard, ${participant.fullName}!</h1>
           <p class="dashboard-subtitle">
-            ${participant.department || 'College Faculty'} • Ticket #${participant.participantId}
+            ${participant.department || 'College Faculty'} • SPC ID: ${participant.participantId}
           </p>
         </div>
 
@@ -74,12 +74,12 @@ export async function renderDashboard(container, currentUser) {
           </div>
         </div>
 
-        <!-- Card 2 — Participant ID (Prominently Displayed) -->
+        <!-- Card 2 — Official SPC ID (Prominently Displayed) -->
         <div class="card dashboard-card" style="border-color: rgba(212, 175, 55, 0.4); background: radial-gradient(circle at top, rgba(212, 175, 55, 0.12), rgba(15, 28, 56, 0.75));">
           <div class="card-header-icon">🎫</div>
-          <h3>Participant ID</h3>
+          <h3>Official SPC ID</h3>
           <p style="font-size: 0.85rem; color: #94a3b8; margin: 0.25rem 0 1rem 0;">
-            Your official passenger ticket number
+            Your official college faculty identifier
           </p>
           <div style="background: rgba(0, 0, 0, 0.35); border: 2px dashed var(--color-gold-champagne); border-radius: 8px; padding: 1.25rem; text-align: center;">
             <span style="font-family: monospace; font-size: 2.2rem; font-weight: 700; color: var(--color-gold-champagne); letter-spacing: 4px; text-shadow: 0 0 15px rgba(254, 240, 138, 0.6);">
@@ -87,7 +87,7 @@ export async function renderDashboard(container, currentUser) {
             </span>
           </div>
           <p style="font-size: 11px; color: var(--color-gold-light); margin-top: 0.75rem; text-align: center;">
-            🔒 Permanent unique faculty assignment key
+            🔒 Permanent official faculty assignment key
           </p>
         </div>
 
@@ -103,7 +103,7 @@ export async function renderDashboard(container, currentUser) {
                   ${assignedRecipient.recipient_name}
                 </div>
                 <div style="font-size: 12px; color: #cbd5e1;">
-                  Ticket: <strong>${assignedRecipient.recipient_participant_id}</strong> • ${assignedRecipient.recipient_department || 'Faculty'}
+                  SPC ID: <strong>${assignedRecipient.recipient_participant_id}</strong> • ${assignedRecipient.recipient_department || 'Faculty'}
                 </div>
                 <div style="font-size: 12px; color: var(--color-gold-champagne); margin-top: 0.5rem;">
                   🎁 Wishlist: <em>"${assignedRecipient.recipient_gift_preference || 'Holiday surprise'}"</em>

@@ -3,7 +3,12 @@ import bcrypt from 'bcryptjs';
 import { query, getClient } from '../config/db.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { generateDraw, lockDraw, generateAndLockDraw } from '../services/drawService.js';
-import { sendOtpEmail } from '../services/emailService.js';
+import {
+  previewFacultyImport,
+  commitFacultyImport,
+  EMAIL_REGEX,
+  SPC_ID_REGEX,
+} from '../services/facultyImportService.js';
 
 const router = express.Router();
 
@@ -102,7 +107,7 @@ router.post('/logout', (req, res) => {
 router.get('/dashboard', requireAdmin, async (req, res) => {
   try {
     const [countRes, eventRes, revealCountRes] = await Promise.all([
-      query("SELECT COUNT(*) as total FROM participants WHERE account_status = 'active' AND email_verified = TRUE"),
+      query("SELECT COUNT(*) as total FROM participants WHERE account_status = 'active'"),
       query("SELECT * FROM events WHERE id = 'evergreen_2026'"),
       query(
         `SELECT COUNT(DISTINCT participant_id) as total 
@@ -147,19 +152,19 @@ router.get('/dashboard', requireAdmin, async (req, res) => {
 });
 
 /**
- * GET /api/admin/registrations
- * Returns the list of registered faculty participants
+ * GET /api/admin/faculty & /api/admin/registrations
+ * Returns the list of approved faculty participants with official SPC IDs
  */
-router.get('/registrations', requireAdmin, async (req, res) => {
+async function getFacultyListHandler(req, res) {
   try {
     const listRes = await query(
-      `SELECT p.id, p.participant_id, p.full_name, p.email, p.department, p.gift_preference, p.created_at,
+      `SELECT p.id, p.participant_id, COALESCE(p.spc_id, p.participant_id) as spc_id,
+              p.full_name, p.email, p.department, p.gift_preference, p.account_status, p.created_at, p.updated_at,
               rr.revealed_name_at IS NOT NULL as has_revealed,
               rr.reveal_count
        FROM participants p
        LEFT JOIN reveal_records rr ON rr.event_id = 'evergreen_2026' AND rr.participant_id = p.id
-       WHERE p.account_status = 'active'
-       ORDER BY p.participant_id ASC`
+       ORDER BY COALESCE(p.spc_id, p.participant_id) ASC`
     );
 
     return res.json({
@@ -167,8 +172,200 @@ router.get('/registrations', requireAdmin, async (req, res) => {
       participants: listRes.rows,
     });
   } catch (error) {
-    console.error('Admin registrations error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to load registrations.' });
+    console.error('Admin faculty list error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load faculty roster.' });
+  }
+}
+
+router.get('/faculty', requireAdmin, getFacultyListHandler);
+router.get('/registrations', requireAdmin, getFacultyListHandler);
+
+/**
+ * POST /api/admin/faculty/import/preview
+ * Parses an Excel-converted CSV on the backend and validates all records without saving.
+ */
+router.post('/faculty/import/preview', requireAdmin, async (req, res) => {
+  try {
+    const { csvContent } = req.body || {};
+    if (!csvContent || typeof csvContent !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a valid CSV file to preview.',
+      });
+    }
+
+    const preview = await previewFacultyImport(csvContent);
+    return res.json({
+      success: true,
+      ...preview,
+    });
+  } catch (error) {
+    console.error('Faculty CSV preview error:', error);
+    return res.status(400).json({
+      success: false,
+      message: error.message || 'Failed to parse faculty CSV file.',
+    });
+  }
+});
+
+/**
+ * POST /api/admin/faculty/import/confirm
+ * Parses, validates, and commits valid faculty records inside a PostgreSQL transaction.
+ */
+router.post('/faculty/import/confirm', requireAdmin, async (req, res) => {
+  try {
+    const { csvContent } = req.body || {};
+    if (!csvContent || typeof csvContent !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Please upload a valid CSV file before importing.',
+      });
+    }
+
+    const result = await commitFacultyImport(csvContent, req.session.adminId);
+    return res.json({
+      success: true,
+      ...result,
+      message: `Import completed: ${result.importedCount} faculty record(s) saved, ${result.rejectedCount} record(s) rejected.`,
+    });
+  } catch (error) {
+    console.error('Faculty CSV import confirm error:', error);
+    return res.status(400).json({
+      success: false,
+      message: error.message || 'Failed to import faculty CSV records.',
+    });
+  }
+});
+
+/**
+ * PUT /api/admin/faculty/:id
+ * Allows authorized admin to update faculty details (Name, Email, Official SPC ID, Department, Status)
+ */
+router.put('/faculty/:id', requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { fullName, email, spcId, department, accountStatus } = req.body || {};
+
+    const cleanName = String(fullName || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanSpcId = String(spcId || '').trim().toUpperCase();
+    const cleanDept = String(department || 'College Faculty').trim() || 'College Faculty';
+    const cleanStatus = accountStatus === 'inactive' ? 'inactive' : 'active';
+
+    if (!cleanName || cleanName.length < 2 || cleanName.length > 255) {
+      return res.status(400).json({ success: false, message: 'Faculty Name is required (2-255 characters).' });
+    }
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid Email Address.' });
+    }
+    if (!cleanSpcId || !SPC_ID_REGEX.test(cleanSpcId)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid SPC ID (e.g. SPC001).' });
+    }
+
+    const existingTarget = await query('SELECT id FROM participants WHERE id = $1', [id]);
+    if (existingTarget.rowCount === 0) {
+      return res.status(404).json({ success: false, message: 'Faculty record not found.' });
+    }
+
+    const dupCheck = await query(
+      `SELECT id, LOWER(email) as email_lower, UPPER(COALESCE(spc_id, participant_id)) as spc_upper
+       FROM participants
+       WHERE id <> $1 AND (LOWER(email) = $2 OR UPPER(COALESCE(spc_id, participant_id)) = $3 OR UPPER(participant_id) = $3)`,
+      [id, cleanEmail, cleanSpcId]
+    );
+
+    if (dupCheck.rowCount > 0) {
+      const dup = dupCheck.rows[0];
+      const conflictMsg = dup.email_lower === cleanEmail
+        ? `Another faculty member already uses email "${cleanEmail}".`
+        : `Another faculty member already uses SPC ID "${cleanSpcId}".`;
+      return res.status(409).json({ success: false, message: conflictMsg });
+    }
+
+    const passwordHash = await bcrypt.hash(cleanSpcId, 10);
+
+    const updateRes = await query(
+      `UPDATE participants
+       SET full_name = $1,
+           email = $2,
+           spc_id = $3,
+           participant_id = $3,
+           password_hash = $4,
+           department = $5,
+           account_status = $6,
+           email_verified = TRUE,
+           updated_at = NOW()
+       WHERE id = $7
+       RETURNING id, participant_id, spc_id, full_name, email, department, account_status, updated_at`,
+      [cleanName, cleanEmail, cleanSpcId, passwordHash, cleanDept, cleanStatus, id]
+    );
+
+    await query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, details)
+       VALUES ('admin', $1, 'FACULTY_UPDATED', $2)`,
+      [req.session.adminId, JSON.stringify({ facultyId: id, spcId: cleanSpcId, email: cleanEmail })]
+    );
+
+    return res.json({
+      success: true,
+      faculty: updateRes.rows[0],
+      message: `Updated faculty record for ${cleanName} (${cleanSpcId}).`,
+    });
+  } catch (error) {
+    console.error('Admin faculty update error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update faculty record.' });
+  }
+});
+
+/**
+ * DELETE /api/admin/faculty/:id
+ * Removes a faculty member only if draw is not locked/active.
+ */
+router.delete('/faculty/:id', requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const eventRes = await query("SELECT draw_locked, event_status, draw_generated FROM events WHERE id = 'evergreen_2026'");
+    if (eventRes.rowCount > 0 && (eventRes.rows[0].draw_locked || eventRes.rows[0].event_status === 'active')) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot remove a faculty member while the Secret Santa draw is locked or live.',
+      });
+    }
+
+    const client = await getClient();
+    try {
+      await client.query('BEGIN');
+      const target = await client.query('SELECT full_name, COALESCE(spc_id, participant_id) as spc_id FROM participants WHERE id = $1', [id]);
+      if (target.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Faculty record not found.' });
+      }
+
+      if (eventRes.rowCount > 0 && eventRes.rows[0].draw_generated) {
+        await client.query("DELETE FROM assignments WHERE event_id = 'evergreen_2026' AND is_locked = FALSE");
+        await client.query("UPDATE events SET draw_generated = FALSE, updated_at = NOW() WHERE id = 'evergreen_2026'");
+      }
+
+      await client.query('DELETE FROM participants WHERE id = $1', [id]);
+      await client.query(
+        `INSERT INTO audit_logs (actor_type, actor_id, action, details)
+         VALUES ('admin', $1, 'FACULTY_DELETED', $2)`,
+        [req.session.adminId, JSON.stringify({ facultyId: id, spcId: target.rows[0].spc_id })]
+      );
+      await client.query('COMMIT');
+      return res.json({
+        success: true,
+        message: `Removed ${target.rows[0].full_name} (${target.rows[0].spc_id}) from the faculty roster.`,
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  } catch (error) {
+    console.error('Admin faculty delete error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to remove faculty record.' });
   }
 });
 
@@ -180,10 +377,10 @@ router.get('/assignments', requireAdmin, async (req, res) => {
   try {
     const assignRes = await query(
       `SELECT a.id,
-              g.participant_id as giver_id,
+              COALESCE(g.spc_id, g.participant_id) as giver_id,
               g.full_name as giver_name,
               g.email as giver_email,
-              r.participant_id as recipient_id,
+              COALESCE(r.spc_id, r.participant_id) as recipient_id,
               r.full_name as recipient_name,
               r.email as recipient_email,
               r.gift_preference as recipient_gift_preference,
@@ -195,7 +392,7 @@ router.get('/assignments', requireAdmin, async (req, res) => {
        JOIN participants r ON a.recipient_id = r.id
        LEFT JOIN reveal_records rr ON rr.event_id = a.event_id AND rr.participant_id = g.id
        WHERE a.event_id = 'evergreen_2026'
-       ORDER BY g.participant_id ASC`
+       ORDER BY COALESCE(g.spc_id, g.participant_id) ASC`
     );
 
     return res.json({
@@ -224,9 +421,9 @@ router.post('/registration/close', requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Registration is already closed.' });
     }
 
-    // Count eligible, verified participants
+    // Count eligible, active faculty participants
     const countRes = await query(
-      "SELECT COUNT(*) as total FROM participants WHERE account_status = 'active' AND email_verified = TRUE"
+      "SELECT COUNT(*) as total FROM participants WHERE account_status = 'active'"
     );
     const count = parseInt(countRes.rows[0].total, 10);
 
@@ -314,7 +511,7 @@ router.post('/registration/toggle', requireAdmin, async (req, res) => {
     if (currentStatus === 'open') {
       // Closing registration: enforce minimum 2 participants
       const countRes = await query(
-        "SELECT COUNT(*) as total FROM participants WHERE account_status = 'active' AND email_verified = TRUE"
+        "SELECT COUNT(*) as total FROM participants WHERE account_status = 'active'"
       );
       const count = parseInt(countRes.rows[0].total, 10);
       if (count < 2) {
@@ -637,10 +834,11 @@ router.post('/backups/:id/restore', requireAdmin, async (req, res) => {
       if (Array.isArray(snapshot.participants) && snapshot.participants.length > 0) {
         for (const p of snapshot.participants) {
           await client.query(
-            `INSERT INTO participants (id, participant_id, full_name, email, password_hash, gift_preference, department, account_status, email_verified)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            `INSERT INTO participants (id, participant_id, spc_id, full_name, email, password_hash, gift_preference, department, account_status, email_verified)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (id) DO UPDATE SET
                participant_id = EXCLUDED.participant_id,
+               spc_id = EXCLUDED.spc_id,
                full_name = EXCLUDED.full_name,
                email = EXCLUDED.email,
                gift_preference = EXCLUDED.gift_preference,
@@ -651,6 +849,7 @@ router.post('/backups/:id/restore', requireAdmin, async (req, res) => {
             [
               p.id,
               p.participant_id,
+              p.spc_id || p.participant_id,
               p.full_name,
               p.email,
               p.password_hash || '$2a$10$temporaryhashduringrestore',

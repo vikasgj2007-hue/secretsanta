@@ -135,11 +135,11 @@ export async function generateDraw(eventId = 'evergreen_2026') {
       throw new Error('Secret Santa assignments are locked and cannot be regenerated.');
     }
 
-    // 2. Fetch all active and verified participants
+    // 2. Fetch all active approved faculty participants
     const participantsRes = await client.query(
-      `SELECT id, participant_id, full_name, email 
+      `SELECT id, COALESCE(spc_id, participant_id) as participant_id, full_name, email 
        FROM participants 
-       WHERE account_status = 'active' AND email_verified = TRUE 
+       WHERE account_status = 'active' 
        ORDER BY created_at ASC`
     );
     const participants = participantsRes.rows;
@@ -244,7 +244,7 @@ export async function lockDraw(eventId = 'evergreen_2026') {
     const assignments = assignRes.rows;
 
     const countRes = await client.query(
-      `SELECT COUNT(*) as total FROM participants WHERE account_status = 'active' AND email_verified = TRUE`
+      `SELECT COUNT(*) as total FROM participants WHERE account_status = 'active'`
     );
     const participantCount = parseInt(countRes.rows[0].total, 10);
 

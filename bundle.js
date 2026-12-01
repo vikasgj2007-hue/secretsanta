@@ -485,10 +485,12 @@
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.user) {
+            const officialSpcId = data.user.spc_id || data.user.participant_id;
             this.currentUser = {
               id: data.user.id,
-              participantId: data.user.participant_id,
-              participantNumber: data.user.participant_id,
+              participantId: officialSpcId,
+              spcId: officialSpcId,
+              participantNumber: officialSpcId,
               name: data.user.full_name,
               email: data.user.email,
               department: data.user.department,
@@ -520,129 +522,25 @@
       });
     }
     /**
-     * Request Email OTP for Registration
+     * Faculty Login using Name or Email Address & Official SPC ID (Password)
      */
-    async requestRegistrationOtp(fullName, email, password, confirmPassword, giftPreference = "", department = "") {
-      const res = await fetch("/api/auth/register-request-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          fullName,
-          email,
-          password,
-          confirmPassword,
-          giftPreference,
-          department
-        })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || "Failed to request verification code.");
-      }
-      return data;
-    }
-    /**
-     * Verify Email OTP and Create Participant Account
-     */
-    async verifyRegistrationOtp(email, otp) {
-      const res = await fetch("/api/auth/verify-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email, otp })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        const err = new Error(data.message || "OTP verification failed.");
-        err.data = data;
-        throw err;
-      }
-      if (data.user) {
-        this.currentUser = {
-          id: data.user.id,
-          participantId: data.user.participantId,
-          participantNumber: data.user.participantId,
-          name: data.user.fullName,
-          email: data.user.email,
-          department: data.user.department,
-          giftPreference: data.user.giftPreference,
-          role: "faculty"
-        };
-        this.notifyAuthListeners();
-      }
-      return data;
-    }
-    /**
-     * Resend Email OTP (with 60-second cooldown enforcement)
-     */
-    async resendRegistrationOtp(email) {
-      const res = await fetch("/api/auth/resend-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || "Failed to resend code.");
-      }
-      return data;
-    }
-    /**
-     * Faculty Registration via Backend API (Fallback)
-     */
-    async register(fullName, email, password, confirmPassword, giftPreference = "", department = "") {
-      const res = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          fullName,
-          email,
-          password,
-          confirmPassword,
-          giftPreference,
-          department
-        })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || "Registration failed. Please check your details.");
-      }
-      if (data.user) {
-        this.currentUser = {
-          id: data.user.id,
-          participantId: data.user.participantId,
-          participantNumber: data.user.participantId,
-          name: data.user.fullName,
-          email: data.user.email,
-          department: data.user.department,
-          giftPreference: data.user.giftPreference,
-          role: "faculty"
-        };
-        this.notifyAuthListeners();
-      }
-      return data;
-    }
-    /**
-     * Faculty Login using Participant ID (e.g. SS101) & Password
-     */
-    async login(participantId, password) {
+    async login(identifier, password) {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ participantId, password })
+        body: JSON.stringify({ identifier, password })
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.message || "Invalid Participant ID or Password.");
+        throw new Error(data.message || "Invalid Name/Email or official SPC ID password.");
       }
+      const officialSpcId = data.user.spcId || data.user.participantId;
       this.currentUser = {
         id: data.user.id,
-        participantId: data.user.participantId,
-        participantNumber: data.user.participantId,
+        participantId: officialSpcId,
+        spcId: officialSpcId,
+        participantNumber: officialSpcId,
         name: data.user.fullName,
         email: data.user.email,
         department: data.user.department,
@@ -756,6 +654,25 @@
       return this.cachedEventState;
     }
     /**
+     * Fetches public non-PII event status and faculty count for landing page
+     */
+    async getPublicStatus() {
+      try {
+        const res = await fetch("/api/auth/status", { credentials: "include" });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          return data;
+        }
+      } catch (e) {
+      }
+      return {
+        registrationStatus: "open",
+        eventStatus: "pending",
+        drawLocked: false,
+        facultyCount: 0
+      };
+    }
+    /**
      * Fetches participant dashboard payload
      */
     async getDashboardData() {
@@ -815,10 +732,60 @@
       return data;
     }
     async getParticipants() {
-      const res = await fetch("/api/admin/registrations", { credentials: "include" });
+      const res = await fetch("/api/admin/faculty", { credentials: "include" });
       if (!res.ok) return [];
       const data = await res.json().catch(() => ({}));
       return data.participants || [];
+    }
+    async previewFacultyCsv(csvContent, fileName = "") {
+      const res = await fetch("/api/admin/faculty/import/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ csvContent, fileName })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to parse faculty CSV.");
+      }
+      return data;
+    }
+    async confirmFacultyCsv(csvContent, fileName = "") {
+      const res = await fetch("/api/admin/faculty/import/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ csvContent, fileName })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to import faculty CSV records.");
+      }
+      return data;
+    }
+    async updateFaculty(id, payload) {
+      const res = await fetch(`/api/admin/faculty/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to update faculty details.");
+      }
+      return data;
+    }
+    async deleteFaculty(id) {
+      const res = await fetch(`/api/admin/faculty/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        credentials: "include"
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to remove faculty record.");
+      }
+      return data;
     }
     async getAssignments() {
       const res = await fetch("/api/admin/assignments", { credentials: "include" });
@@ -963,8 +930,7 @@
       btn.setAttribute("title", isPassword ? "Hide password" : "Show password");
     };
   }
-  var resendInterval = null;
-  function openAuthModal(mode = "login", prefilledId = "") {
+  function openAuthModal(mode = "login", prefilledIdentifier = "") {
     let modalBackdrop = document.getElementById("auth-modal-backdrop");
     if (!modalBackdrop) {
       modalBackdrop = document.createElement("div");
@@ -975,354 +941,11 @@
     modalBackdrop.classList.add("active");
     document.body.style.overflow = "hidden";
     const closeModal = () => {
-      if (resendInterval) clearInterval(resendInterval);
       modalBackdrop.classList.remove("active");
       document.body.style.overflow = "";
     };
-    const renderContent = (currentMode, extraData = {}) => {
-      if (resendInterval) clearInterval(resendInterval);
-      if (currentMode === "login") {
-        modalBackdrop.innerHTML = `
-        <div class="modal-window">
-          <button class="modal-close-btn" id="modal-close-x">&times;</button>
-          <div class="college-modal-brand-banner">
-            <img src="/images/st-pauls-college-logo.png" alt="ST PAULS COLLEGE" class="college-modal-logo-img" />
-          </div>
-          <div class="modal-header">
-            <div style="font-size: 2rem; margin-bottom: 0.5rem;">\u{1F384}</div>
-            <h2>The Evergreen Express</h2>
-            <p class="modal-subtitle">Participant Login \u2022 Secret Christmas Journey</p>
-          </div>
-          <form id="form-faculty-login">
-            <div class="form-group">
-              <label class="form-label" for="login-participant-id">Participant ID or Email Address</label>
-              <input 
-                type="text" 
-                id="login-participant-id" 
-                class="form-input" 
-                placeholder="e.g. SS101 or your email" 
-                value="${prefilledId || ""}" 
-                required 
-                autocomplete="username" 
-                style="font-size: 1rem; letter-spacing: 0.5px;"
-              />
-              <span style="font-size: 11px; color: var(--color-gold-champagne); margin-top: 4px; display: block;">
-                Enter your unique Participant ID (e.g. SS101) or your registered Email Address
-              </span>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="login-password">Password</label>
-              <div class="password-field-wrapper">
-                <input type="password" id="login-password" class="form-input" placeholder="\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022" required autocomplete="current-password" />
-                <button type="button" class="password-toggle-btn" id="toggle-login-password" aria-label="Show password" title="Show password">
-                  ${EYE_ICONS.show}
-                </button>
-              </div>
-            </div>
-            <div class="form-footer-action">
-              <button type="submit" class="btn btn-primary" id="btn-submit-login" style="width: 100%;">
-                Login
-              </button>
-              <p class="form-switch-prompt">
-                Not registered yet? <button type="button" class="form-switch-link" id="link-goto-register">Register as Faculty</button>
-              </p>
-            </div>
-          </form>
-        </div>
-      `;
-        document.getElementById("modal-close-x").onclick = closeModal;
-        document.getElementById("link-goto-register").onclick = () => renderContent("register");
-        setupPasswordToggle("toggle-login-password", "login-password");
-        const loginForm = document.getElementById("form-faculty-login");
-        loginForm.onsubmit = async (e) => {
-          e.preventDefault();
-          const participantId = document.getElementById("login-participant-id").value;
-          const password = document.getElementById("login-password").value;
-          const submitBtn = document.getElementById("btn-submit-login");
-          submitBtn.disabled = true;
-          submitBtn.innerHTML = '<span class="button-spinner"></span> Logging in...';
-          try {
-            const user = await authService.login(participantId, password);
-            showToast(`Welcome aboard, ${user.name}!`, "success");
-            closeModal();
-          } catch (err) {
-            showToast(err.message, "error");
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = "Login";
-          }
-        };
-      } else if (currentMode === "register") {
-        const prevData = extraData.formData || {};
-        modalBackdrop.innerHTML = `
-        <div class="modal-window" style="max-width: 520px;">
-          <button class="modal-close-btn" id="modal-close-x">&times;</button>
-          <div class="college-modal-brand-banner">
-            <img src="/images/st-pauls-college-logo.png" alt="ST PAULS COLLEGE" class="college-modal-logo-img" />
-          </div>
-          <div class="modal-header">
-            <div style="font-size: 2rem; margin-bottom: 0.5rem;">\u2728</div>
-            <h2>Faculty Registration</h2>
-            <p class="modal-subtitle">Join The Evergreen Express \u2022 Step 1: Account Details</p>
-          </div>
-          <form id="form-faculty-register">
-            <div class="form-group">
-              <label class="form-label" for="reg-name">Full Name & Title</label>
-              <input type="text" id="reg-name" class="form-input" placeholder="e.g. Dr. Robert Vance" value="${prevData.fullName || ""}" required />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="reg-email">College Email Address</label>
-              <input type="email" id="reg-email" class="form-input" placeholder="e.g. r.vance@college.edu" value="${prevData.email || ""}" required />
-              <span style="font-size: 11px; color: var(--color-gold-champagne); margin-top: 4px; display: block;">
-                \u2709\uFE0F A 6-digit verification code will be sent to this email address.
-              </span>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="reg-dept">Department / Faculty</label>
-              <input type="text" id="reg-dept" class="form-input" placeholder="e.g. Department of Computer Science" value="${prevData.department || ""}" />
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
-              <div class="form-group">
-                <label class="form-label" for="reg-password">Password</label>
-                <div class="password-field-wrapper">
-                  <input type="password" id="reg-password" class="form-input" placeholder="Min 6 chars" minlength="6" required />
-                  <button type="button" class="password-toggle-btn" id="toggle-reg-password" aria-label="Show password" title="Show password">
-                    ${EYE_ICONS.show}
-                  </button>
-                </div>
-              </div>
-              <div class="form-group">
-                <label class="form-label" for="reg-confirm-password">Confirm Password</label>
-                <div class="password-field-wrapper">
-                  <input type="password" id="reg-confirm-password" class="form-input" placeholder="Re-enter password" minlength="6" required />
-                  <button type="button" class="password-toggle-btn" id="toggle-reg-confirm-password" aria-label="Show password" title="Show password">
-                    ${EYE_ICONS.show}
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="reg-wishlist">Holiday Gift Preference / Wishlist (Optional)</label>
-              <input type="text" id="reg-wishlist" class="form-input" placeholder="e.g. Books, dark chocolates, coffee, fountain pen ink" value="${prevData.giftPreference || ""}" />
-            </div>
-            <div class="form-footer-action">
-              <button type="submit" class="btn btn-primary" id="btn-submit-register" style="width: 100%;">
-                Continue to Verification \u2794
-              </button>
-              <p class="form-switch-prompt">
-                Already registered? <button type="button" class="form-switch-link" id="link-goto-login">Login with Participant ID</button>
-              </p>
-            </div>
-          </form>
-        </div>
-      `;
-        document.getElementById("modal-close-x").onclick = closeModal;
-        document.getElementById("link-goto-login").onclick = () => renderContent("login");
-        setupPasswordToggle("toggle-reg-password", "reg-password");
-        setupPasswordToggle("toggle-reg-confirm-password", "reg-confirm-password");
-        const regForm = document.getElementById("form-faculty-register");
-        regForm.onsubmit = async (e) => {
-          e.preventDefault();
-          const fullName = (document.getElementById("reg-name").value || "").trim();
-          const email = (document.getElementById("reg-email").value || "").trim().toLowerCase();
-          const dept = (document.getElementById("reg-dept").value || "").trim();
-          const password = document.getElementById("reg-password").value;
-          const confirmPassword = document.getElementById("reg-confirm-password").value;
-          const wishlist = (document.getElementById("reg-wishlist").value || "").trim();
-          const submitBtn = document.getElementById("btn-submit-register");
-          const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-          if (!emailRegex.test(email)) {
-            showToast("Please enter a valid email address (e.g. name@gmail.com).", "error");
-            return;
-          }
-          if (password !== confirmPassword) {
-            showToast("Passwords do not match. Please verify.", "error");
-            return;
-          }
-          if (password.length < 6) {
-            showToast("Password must be at least 6 characters long.", "error");
-            return;
-          }
-          submitBtn.disabled = true;
-          submitBtn.innerHTML = '<span class="button-spinner"></span> Sending Verification Code...';
-          try {
-            const res = await authService.requestRegistrationOtp(fullName, email, password, confirmPassword, wishlist, dept);
-            showToast("Verification code dispatched to your email!", "info");
-            renderContent("verify-otp", {
-              email,
-              maskedEmail: res.maskedEmail || email,
-              formData: { fullName, email, password, confirmPassword, giftPreference: wishlist, department: dept }
-            });
-          } catch (err) {
-            showToast(err.message, "error");
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = "Continue to Verification \u2794";
-          }
-        };
-      } else if (currentMode === "verify-otp") {
-        const { email, maskedEmail, formData } = extraData;
-        let countdownSeconds = 60;
-        modalBackdrop.innerHTML = `
-        <div class="modal-window" style="max-width: 480px; text-align: center; border: 2px solid var(--color-gold-champagne); background: radial-gradient(circle at top, rgba(17, 30, 56, 0.98), rgba(5, 10, 22, 0.99));">
-          <button class="modal-close-btn" id="modal-close-x">&times;</button>
-          
-          <div class="college-modal-brand-banner">
-            <img src="/images/st-pauls-college-logo.png" alt="ST PAULS COLLEGE" class="college-modal-logo-img" />
-          </div>
-
-          <div style="font-size: 2.8rem; margin-bottom: 0.25rem;">\u2709\uFE0F\u2744\uFE0F</div>
-          <h2 style="font-family: var(--font-display); color: var(--color-gold-champagne); margin-bottom: 0.25rem; font-size: 1.8rem;">
-            Verify Your Email
-          </h2>
-          <p style="color: #cbd5e1; font-size: 0.95rem; margin-bottom: 1.25rem;">
-            A 6-digit Christmas passenger verification code has been dispatched to:
-          </p>
-
-          <div style="background: rgba(212, 175, 55, 0.12); border: 1px solid rgba(212, 175, 55, 0.35); border-radius: 8px; padding: 0.65rem 1rem; margin-bottom: 1.25rem; display: inline-block;">
-            <span style="font-family: monospace; font-size: 1.05rem; font-weight: 700; color: #fef08a;">
-              ${maskedEmail}
-            </span>
-          </div>
-
-          <form id="form-verify-otp">
-            <div class="form-group" style="margin-bottom: 1.25rem;">
-              <label class="form-label" for="otp-input" style="font-size: 12px; letter-spacing: 1px; text-transform: uppercase;">
-                Enter 6-Digit Verification Code
-              </label>
-              <input 
-                type="text" 
-                id="otp-input" 
-                class="form-input" 
-                placeholder="\u2022\u2022\u2022\u2022\u2022\u2022" 
-                maxlength="6" 
-                pattern="[0-9]*" 
-                inputmode="numeric" 
-                style="text-align: center; font-family: monospace; font-size: 2.2rem; letter-spacing: 12px; font-weight: 700; color: #ffffff;" 
-                required 
-                autofocus 
-                autocomplete="one-time-code"
-              />
-              <span style="font-size: 11px; color: #94a3b8; margin-top: 6px; display: block;">
-                \u23F3 Code expires in 5 minutes \u2022 Check your inbox or spam folder
-              </span>
-            </div>
-
-            <button type="submit" class="btn btn-primary" id="btn-submit-otp" style="width: 100%; font-size: 1.05rem; padding: 0.85rem; box-shadow: 0 0 20px rgba(212, 175, 55, 0.4);">
-              VERIFY EMAIL & ISSUE TICKET \u{1F3AB}
-            </button>
-          </form>
-
-          <div style="margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid rgba(255, 255, 255, 0.1); font-size: 13px; color: #cbd5e1;">
-            <div id="resend-container">
-              Didn't receive the code? 
-              <span id="countdown-text" style="color: var(--color-gold-light);">Resend in <strong id="resend-timer">${countdownSeconds}s</strong></span>
-              <button type="button" id="btn-resend-otp" class="form-switch-link" style="display: none; font-weight: 600; margin-left: 4px;">
-                Resend Code \u{1F504}
-              </button>
-            </div>
-            <div style="margin-top: 0.75rem;">
-              Wrong email address? 
-              <button type="button" id="btn-back-to-reg" class="form-switch-link" style="color: #93c5fd;">
-                Change Details
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-        document.getElementById("modal-close-x").onclick = closeModal;
-        document.getElementById("btn-back-to-reg").onclick = () => {
-          renderContent("register", { formData });
-        };
-        const timerSpan = document.getElementById("resend-timer");
-        const countdownText = document.getElementById("countdown-text");
-        const resendBtn = document.getElementById("btn-resend-otp");
-        const startTimer = () => {
-          countdownSeconds = 60;
-          countdownText.style.display = "inline";
-          resendBtn.style.display = "none";
-          timerSpan.textContent = `${countdownSeconds}s`;
-          if (resendInterval) clearInterval(resendInterval);
-          resendInterval = setInterval(() => {
-            countdownSeconds--;
-            timerSpan.textContent = `${countdownSeconds}s`;
-            if (countdownSeconds <= 0) {
-              clearInterval(resendInterval);
-              countdownText.style.display = "none";
-              resendBtn.style.display = "inline";
-            }
-          }, 1e3);
-        };
-        startTimer();
-        resendBtn.onclick = async () => {
-          try {
-            resendBtn.disabled = true;
-            resendBtn.textContent = "Sending...";
-            const res = await authService.resendRegistrationOtp(email);
-            showToast(res.message, "success");
-            resendBtn.disabled = false;
-            resendBtn.textContent = "Resend Code \u{1F504}";
-            startTimer();
-          } catch (err) {
-            showToast(err.message, "error");
-            resendBtn.disabled = false;
-            resendBtn.textContent = "Resend Code \u{1F504}";
-          }
-        };
-        const otpForm = document.getElementById("form-verify-otp");
-        otpForm.onsubmit = async (e) => {
-          e.preventDefault();
-          const otpVal = document.getElementById("otp-input").value.trim();
-          const submitBtn = document.getElementById("btn-submit-otp");
-          if (otpVal.length !== 6) {
-            showToast("Please enter the full 6-digit code.", "error");
-            return;
-          }
-          submitBtn.disabled = true;
-          submitBtn.innerHTML = '<span class="button-spinner"></span> Verifying Code & Issuing Ticket...';
-          try {
-            const res = await authService.verifyRegistrationOtp(email, otpVal);
-            showToast("Email verified successfully! Welcome aboard!", "success");
-            renderContent("success", { participantId: res.participantId, fullName: res.user.fullName });
-          } catch (err) {
-            showToast(err.message, "error");
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = "VERIFY EMAIL & ISSUE TICKET \u{1F3AB}";
-          }
-        };
-      } else if (currentMode === "success") {
-        modalBackdrop.innerHTML = `
-        <div class="modal-window" style="text-align: center; border: 2px solid var(--color-gold-champagne); background: radial-gradient(circle at top, rgba(15, 28, 56, 0.98), rgba(5, 10, 22, 0.99));">
-          <div style="font-size: 3.5rem; margin-bottom: 0.5rem; animation: floatSleigh 3s ease-in-out infinite;">\u{1F682}\u2728</div>
-          <h2 style="color: var(--color-gold-champagne); font-family: var(--font-display); font-size: 1.8rem; margin-bottom: 0.5rem;">
-            Welcome aboard THE EVERGREEN EXPRESS!
-          </h2>
-          <p style="color: var(--color-ivory-warm); font-size: 1rem; margin-bottom: 1.5rem;">
-            Your registration and email verification are complete.
-          </p>
-
-          <div style="background: rgba(212, 175, 55, 0.1); border: 2px dashed var(--color-gold-champagne); border-radius: 12px; padding: 1.5rem; margin: 1.5rem 0;">
-            <div style="font-size: 0.85rem; text-transform: uppercase; letter-spacing: 2px; color: var(--color-gold-light); margin-bottom: 0.5rem;">
-              Your Unique Ticket Number
-            </div>
-            <div style="font-size: 2.4rem; font-weight: 700; letter-spacing: 4px; color: #ffffff; text-shadow: 0 0 15px rgba(254, 240, 138, 0.8); font-family: monospace;">
-              ${extraData.participantId}
-            </div>
-          </div>
-
-          <div style="background: rgba(220, 38, 38, 0.15); border-left: 4px solid var(--color-crimson); padding: 0.85rem 1rem; text-align: left; border-radius: 4px; margin-bottom: 1.5rem;">
-            <p style="color: #fecaca; font-size: 0.9rem; margin: 0; line-height: 1.4;">
-              \u{1F4CC} <strong>Keep your Participant ID safe.</strong> You will need it to log in and board The Evergreen Express on reveal day!
-            </p>
-          </div>
-
-          <button id="btn-success-proceed" class="btn btn-primary" style="width: 100%; font-size: 1rem; padding: 0.85rem;">
-            Enter Passenger Cabin \u2794
-          </button>
-        </div>
-      `;
-        document.getElementById("btn-success-proceed").onclick = () => {
-          closeModal();
-        };
-      } else if (currentMode === "admin") {
+    const renderContent = (currentMode) => {
+      if (currentMode === "admin") {
         modalBackdrop.innerHTML = `
         <div class="modal-window">
           <button class="modal-close-btn" id="modal-close-x">&times;</button>
@@ -1380,9 +1003,107 @@
             submitBtn.innerHTML = "Authenticate Admin";
           }
         };
+        return;
       }
+      modalBackdrop.innerHTML = `
+      <div class="modal-window">
+        <button class="modal-close-btn" id="modal-close-x">&times;</button>
+        <div class="college-modal-brand-banner">
+          <img src="/images/st-pauls-college-logo.png" alt="ST PAULS COLLEGE" class="college-modal-logo-img" />
+        </div>
+        <div class="modal-header">
+          <div style="font-size: 2rem; margin-bottom: 0.5rem;">\u{1F384}</div>
+          <h2>The Evergreen Express</h2>
+          <p class="modal-subtitle">Faculty Login \u2022 Secret Christmas Journey</p>
+        </div>
+        <form id="form-faculty-login">
+          <div class="form-group">
+            <label class="form-label" for="login-identifier">Name or Email Address</label>
+            <input 
+              type="text" 
+              id="login-identifier" 
+              class="form-input" 
+              placeholder="e.g. Anandhu or anandhu@college.edu" 
+              value="${prefilledIdentifier || ""}" 
+              required 
+              autocomplete="username" 
+              style="font-size: 1rem; letter-spacing: 0.3px;"
+            />
+            <span style="font-size: 11px; color: var(--color-gold-champagne); margin-top: 4px; display: block;">
+              Enter your registered Faculty Name or Gmail / Email Address
+            </span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="login-password">Password</label>
+            <div class="password-field-wrapper">
+              <input 
+                type="password" 
+                id="login-password" 
+                class="form-input" 
+                placeholder="Enter your official SPC ID" 
+                required 
+                autocomplete="current-password" 
+              />
+              <button type="button" class="password-toggle-btn" id="toggle-login-password" aria-label="Show password" title="Show password">
+                ${EYE_ICONS.show}
+              </button>
+            </div>
+            <span style="font-size: 11px; color: var(--color-snow-dark); margin-top: 4px; display: block;">
+              Password is your official SPC ID (e.g. SPC001)
+            </span>
+          </div>
+          <div id="login-inline-error" style="display: none; background: rgba(220, 38, 38, 0.16); border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 8px; padding: 0.65rem 0.85rem; margin-bottom: 0.5rem; font-size: 12.5px; color: #fecaca;"></div>
+          <div class="form-footer-action">
+            <button type="submit" class="btn btn-primary" id="btn-submit-login" style="width: 100%;">
+              Login
+            </button>
+            <p class="form-switch-prompt" style="margin-top: 0.25rem;">
+              Only approved college faculty added by the administrator can log in.
+            </p>
+          </div>
+        </form>
+      </div>
+    `;
+      document.getElementById("modal-close-x").onclick = closeModal;
+      setupPasswordToggle("toggle-login-password", "login-password");
+      const loginForm = document.getElementById("form-faculty-login");
+      const errorBox = document.getElementById("login-inline-error");
+      loginForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const identifier = document.getElementById("login-identifier").value.trim();
+        const password = document.getElementById("login-password").value.trim();
+        const submitBtn = document.getElementById("btn-submit-login");
+        if (errorBox) {
+          errorBox.style.display = "none";
+          errorBox.textContent = "";
+        }
+        if (!identifier || !password) {
+          const msg = "Please enter both your Name or Email Address and your official SPC ID.";
+          if (errorBox) {
+            errorBox.textContent = msg;
+            errorBox.style.display = "block";
+          }
+          showToast(msg, "error");
+          return;
+        }
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="button-spinner"></span> Logging in...';
+        try {
+          const user = await authService.login(identifier, password);
+          showToast(`Welcome aboard, ${user.name}!`, "success");
+          closeModal();
+        } catch (err) {
+          if (errorBox) {
+            errorBox.textContent = err.message;
+            errorBox.style.display = "block";
+          }
+          showToast(err.message, "error");
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = "Login";
+        }
+      };
     };
-    renderContent(mode);
+    renderContent(mode === "admin" ? "admin" : "login");
   }
 
   // node_modules/canvas-confetti/dist/confetti.module.mjs
@@ -2144,7 +1865,7 @@
       recipientId = currentUser.recipientId || currentUser.assignedRecipient && (currentUser.assignedRecipient.recipient_participant_id || currentUser.assignedRecipient.participantId) || currentUser.participantId;
     }
     if (!recipientId) {
-      recipientId = "SS101";
+      recipientId = "SPC";
     }
     const renderStage6 = () => {
       try {
@@ -2172,7 +1893,7 @@
 
         <div class="participant-id-card-box" style="width: 100% !important; display: block !important; box-sizing: border-box !important; background: linear-gradient(135deg, rgba(212, 175, 55, 0.2), rgba(0, 0, 0, 0.65)); border: 2px dashed var(--color-gold-champagne); border-radius: 14px; padding: 1.75rem 1.25rem; margin: 0 0 1.5rem 0; box-shadow: 0 0 30px rgba(212, 175, 55, 0.25), inset 0 0 25px rgba(212, 175, 55, 0.15); position: relative; overflow: hidden; text-align: center; animation: idCardPop 0.6s cubic-bezier(0.16, 1, 0.3, 1);">
           <div class="participant-id-label" style="display: block !important; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 2px; color: var(--color-gold-champagne); margin-bottom: 0.45rem; font-weight: 600; text-align: center;">
-            Assigned Participant ID
+            Assigned Official SPC ID
           </div>
           <div class="participant-id-code-display" style="display: block !important; font-family: monospace; font-size: clamp(2.4rem, 8vw, 3.4rem); font-weight: 700; color: #ffffff; letter-spacing: clamp(3px, 1.5vw, 6px); text-shadow: 0 0 30px rgba(254, 240, 138, 1), 0 0 45px rgba(234, 179, 8, 0.85); margin: 0.4rem 0; line-height: 1.1; text-align: center;">
             ${recipientId}
@@ -2245,7 +1966,7 @@
                 Loading...
               </div>
               <div id="recipient-details" style="font-size: 0.85rem; color: #475569; margin-top: 0.2rem;">
-                Ticket #${recipientId}
+                SPC ID: ${recipientId}
               </div>
             </div>
 
@@ -2314,7 +2035,7 @@
             currentUser.assignedRecipient = recipient;
           }
           document.getElementById("recipient-full-name").textContent = recipient.fullName;
-          document.getElementById("recipient-details").textContent = `${recipient.department || "Faculty"} \u2022 Ticket #${recipient.participantId}`;
+          document.getElementById("recipient-details").textContent = `${recipient.department || "Faculty"} \u2022 SPC ID: ${recipient.participantId}`;
           document.getElementById("recipient-wishlist-text").textContent = `"${recipient.giftPreference || "Holiday surprise for a wonderful colleague!"}"`;
           confetti_module_default({
             particleCount: 110,
@@ -2353,7 +2074,7 @@
               currentUser.assignedRecipient = recipient;
             }
             document.getElementById("recipient-full-name").textContent = recipient.fullName;
-            document.getElementById("recipient-details").textContent = `${recipient.department || "Faculty"} \u2022 Ticket #${recipient.participantId}`;
+            document.getElementById("recipient-details").textContent = `${recipient.department || "Faculty"} \u2022 SPC ID: ${recipient.participantId}`;
             document.getElementById("recipient-wishlist-text").textContent = `"${recipient.giftPreference || "Holiday surprise for a wonderful colleague!"}"`;
             confetti_module_default({
               particleCount: 110,
@@ -2585,7 +2306,7 @@
               <div style="font-size: 1.15rem; font-weight: 700; color: #ffffff;">${currentUser.fullName || currentUser.name}</div>
             </div>
             <div style="text-align: right;">
-              <div style="font-size: 11px; text-transform: uppercase; color: #fef08a;">Ticket Number</div>
+              <div style="font-size: 11px; text-transform: uppercase; color: #fef08a;">Official SPC ID</div>
               <div style="font-family: monospace; font-size: 1.3rem; font-weight: 700; color: #fde047; letter-spacing: 2px;">
                 ${currentUser.participantId || currentUser.participantNumber}
               </div>
@@ -3011,7 +2732,7 @@
           </div>
           <h1 style="margin: 0.25rem 0;">Welcome aboard, ${participant.fullName}!</h1>
           <p class="dashboard-subtitle">
-            ${participant.department || "College Faculty"} \u2022 Ticket #${participant.participantId}
+            ${participant.department || "College Faculty"} \u2022 SPC ID: ${participant.participantId}
           </p>
         </div>
 
@@ -3043,12 +2764,12 @@
           </div>
         </div>
 
-        <!-- Card 2 \u2014 Participant ID (Prominently Displayed) -->
+        <!-- Card 2 \u2014 Official SPC ID (Prominently Displayed) -->
         <div class="card dashboard-card" style="border-color: rgba(212, 175, 55, 0.4); background: radial-gradient(circle at top, rgba(212, 175, 55, 0.12), rgba(15, 28, 56, 0.75));">
           <div class="card-header-icon">\u{1F3AB}</div>
-          <h3>Participant ID</h3>
+          <h3>Official SPC ID</h3>
           <p style="font-size: 0.85rem; color: #94a3b8; margin: 0.25rem 0 1rem 0;">
-            Your official passenger ticket number
+            Your official college faculty identifier
           </p>
           <div style="background: rgba(0, 0, 0, 0.35); border: 2px dashed var(--color-gold-champagne); border-radius: 8px; padding: 1.25rem; text-align: center;">
             <span style="font-family: monospace; font-size: 2.2rem; font-weight: 700; color: var(--color-gold-champagne); letter-spacing: 4px; text-shadow: 0 0 15px rgba(254, 240, 138, 0.6);">
@@ -3056,7 +2777,7 @@
             </span>
           </div>
           <p style="font-size: 11px; color: var(--color-gold-light); margin-top: 0.75rem; text-align: center;">
-            \u{1F512} Permanent unique faculty assignment key
+            \u{1F512} Permanent official faculty assignment key
           </p>
         </div>
 
@@ -3072,7 +2793,7 @@
                   ${assignedRecipient.recipient_name}
                 </div>
                 <div style="font-size: 12px; color: #cbd5e1;">
-                  Ticket: <strong>${assignedRecipient.recipient_participant_id}</strong> \u2022 ${assignedRecipient.recipient_department || "Faculty"}
+                  SPC ID: <strong>${assignedRecipient.recipient_participant_id}</strong> \u2022 ${assignedRecipient.recipient_department || "Faculty"}
                 </div>
                 <div style="font-size: 12px; color: var(--color-gold-champagne); margin-top: 0.5rem;">
                   \u{1F381} Wishlist: <em>"${assignedRecipient.recipient_gift_preference || "Holiday surprise"}"</em>
@@ -3191,6 +2912,9 @@
   }
 
   // src/components/adminPanel.js
+  function escapeHtml(val) {
+    return String(val ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
   async function renderAdminPanel(container, currentUser) {
     let dashboardData;
     let participants = [];
@@ -3218,6 +2942,7 @@
     const canGenerateDraw = event.registrationStatus === "closed" && !event.drawLocked && count >= 2;
     const canLockDraw = event.drawGenerated && !event.drawLocked && count >= 2;
     const canStartEvent = event.drawLocked && event.eventStatus !== "active" && event.eventStatus !== "ended";
+    const canModifyRoster = !event.drawLocked && event.eventStatus !== "active";
     container.innerHTML = `
     <div class="admin-section">
       <!-- Admin Header -->
@@ -3227,7 +2952,7 @@
             \u{1F682} The Evergreen Express \u2022 Management Terminal
           </div>
           <h1 style="margin: 0.25rem 0;">Administrator Control Room</h1>
-          <span class="admin-shield-badge">Master Conductor \u2022 Logged in as ${currentUser.name || "Admin"}</span>
+          <span class="admin-shield-badge">Master Conductor \u2022 Logged in as ${escapeHtml(currentUser.name || "Admin")}</span>
         </div>
 
         <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;">
@@ -3244,7 +2969,7 @@
       <!-- 4 Live Dynamic Metrics Cards -->
       <div class="metrics-grid">
         <div class="metric-card">
-          <div class="metric-label">Verified Faculty Registered</div>
+          <div class="metric-label">Approved Faculty Roster</div>
           <div class="metric-value">${count}</div>
           <div style="font-size: 11px; color: ${count >= 2 ? "#86efac" : "#fca5a5"}; margin-top: 4px;">
             ${count >= 2 ? "\u2713 Minimum 2 met for Secret Santa draw" : "\u26A0\uFE0F Need at least 2 to generate draw"}
@@ -3252,12 +2977,12 @@
         </div>
 
         <div class="metric-card">
-          <div class="metric-label">Registration Status</div>
+          <div class="metric-label">Roster Intake Status</div>
           <div class="metric-value ${event.registrationStatus === "open" ? "status-open" : "status-closed"}">
             ${(event.registrationStatus || "OPEN").toUpperCase()}
           </div>
           <div style="font-size: 11px; color: #94a3b8; margin-top: 4px;">
-            ${event.registrationStatus === "open" ? "Step 1: Open for registrations" : "Step 1: Registration Closed"}
+            ${event.registrationStatus === "open" ? "Step 1: Ready to finalize roster" : "Step 1: Roster Finalized"}
           </div>
         </div>
 
@@ -3289,16 +3014,16 @@
             Event Lifecycle and Coordination Actions
           </h3>
           <p style="font-size: 0.95rem; color: #cbd5e1; line-height: 1.5; margin-bottom: 1.25rem;">
-            Execute each stage of the faculty celebration in sequence: close registrations (min. 2 participants), generate the derangement draw, lock assignments permanently, and start the journey.
+            Execute each stage of the faculty celebration in sequence: import & finalize the faculty roster (min. 2 participants), generate the derangement draw, lock assignments permanently, and start the journey.
           </p>
         </div>
 
         <!-- 4 Step Sequential Lifecycle Bar -->
         <div style="display: flex; gap: 0.85rem; flex-wrap: wrap; align-items: center;">
           
-          <!-- STEP 1: Registration Control -->
+          <!-- STEP 1: Roster Finalization Control -->
           ${event.registrationStatus === "open" ? `
-            <button id="btn-admin-close-reg" class="btn btn-secondary" ${!canCloseReg ? `disabled title="${count < 2 ? "At least 2 verified participants required to close registration" : "Registration is closed"}"` : ""}>
+            <button id="btn-admin-close-reg" class="btn btn-secondary" ${!canCloseReg ? `disabled title="${count < 2 ? "At least 2 faculty members required to finalize roster" : "Roster is closed"}"` : ""}>
               1. Close Registration \u{1F512}
             </button>
           ` : `
@@ -3315,7 +3040,7 @@
 
           <!-- STEP 2: Generate Secret Santa Draw -->
           ${!event.drawLocked ? `
-            <button id="btn-admin-generate-draw" class="btn btn-primary" ${!canGenerateDraw ? `disabled title="${event.registrationStatus !== "closed" ? "Close registration first before generating the draw" : count < 2 ? "At least 2 verified participants required" : "Draw is already locked"}"` : ""}>
+            <button id="btn-admin-generate-draw" class="btn btn-primary" ${!canGenerateDraw ? `disabled title="${event.registrationStatus !== "closed" ? "Close registration first before generating the draw" : count < 2 ? "At least 2 faculty members required" : "Draw is already locked"}"` : ""}>
               ${event.drawGenerated ? "2. Regenerate Draw \u{1F3B2}" : "2. Generate Secret Santa Draw \u{1F3B2}"}
             </button>
           ` : `
@@ -3353,19 +3078,68 @@
         </div>
       </div>
 
-      <!-- Faculty Registrations Table Section -->
+      <!-- MANAGE FACULTY / IMPORT FACULTY (EXCEL CSV BULK IMPORT) -->
+      <div class="roster-card" style="margin-top: 2rem; border-color: rgba(212, 175, 55, 0.35);">
+        <div class="roster-header-row" style="margin-bottom: 1rem;">
+          <div>
+            <h3 style="margin: 0; color: var(--color-gold-champagne); font-family: var(--font-display);">
+              Manage Faculty / Import Faculty
+            </h3>
+            <p style="font-size: 0.88rem; color: #cbd5e1; margin: 0.3rem 0 0 0;">
+              Upload an Excel-converted CSV file containing <strong>Faculty Name</strong>, <strong>Email Address</strong>, and <strong>SPC ID</strong> columns.
+            </p>
+          </div>
+          <button type="button" id="btn-download-sample-csv" class="btn btn-secondary" style="padding: 0.5rem 1rem; font-size: 12px;">
+            Download Sample CSV \u2B07
+          </button>
+        </div>
+
+        ${event.drawLocked ? `
+          <div style="background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 8px; padding: 0.85rem 1rem; margin-bottom: 1rem; font-size: 12.5px; color: #fde68a;">
+            \u26A0\uFE0F <strong>Draw is Permanently Locked:</strong> New CSV imports are disabled while Secret Santa pairings are locked. You can still inspect and update existing faculty contact details below, or reset the event to import a fresh roster.
+          </div>
+        ` : ""}
+
+        <div style="display: flex; gap: 0.85rem; flex-wrap: wrap; align-items: center; background: rgba(5, 10, 22, 0.45); border: 1px dashed rgba(212, 175, 55, 0.35); border-radius: 10px; padding: 1.15rem;">
+          <div style="flex: 1; min-width: 240px;">
+            <label class="form-label" for="faculty-csv-file" style="display: block; margin-bottom: 0.4rem;">
+              Select Excel CSV File (.csv)
+            </label>
+            <input 
+              type="file" 
+              id="faculty-csv-file" 
+              accept=".csv,text/csv" 
+              class="form-input" 
+              style="padding: 0.55rem 0.85rem; cursor: pointer;" 
+            />
+          </div>
+          <div style="display: flex; gap: 0.65rem; align-items: flex-end; flex-wrap: wrap; margin-top: 1.25rem;">
+            <button type="button" id="btn-preview-csv" class="btn btn-primary" style="padding: 0.7rem 1.35rem; font-size: 13px;">
+              Preview CSV Import \u{1F4CB}
+            </button>
+          </div>
+        </div>
+
+        <!-- Import Preview Panel -->
+        <div id="faculty-import-preview-panel" style="display: none; margin-top: 1.25rem;"></div>
+
+        <!-- Final Import Result Panel -->
+        <div id="faculty-import-result-panel" style="display: none; margin-top: 1.25rem;"></div>
+      </div>
+
+      <!-- Faculty Management Roster Table Section -->
       <div class="card" style="margin-top: 2rem; padding: 1.5rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
           <div>
-            <h3 style="margin: 0;">Registered Faculty Roster (${participants.length})</h3>
-            <span style="font-size: 12px; color: #94a3b8;">Dynamically loaded from Supabase \u2022 Supports any faculty count (min. 2)</span>
+            <h3 style="margin: 0;">Faculty Roster (${participants.length})</h3>
+            <span style="font-size: 12px; color: #94a3b8;">Pre-approved faculty stored in PostgreSQL \u2022 Official SPC IDs serve as login passwords</span>
           </div>
 
           <input 
             type="text" 
             id="admin-search-roster" 
             class="form-input" 
-            placeholder="Search by Name or Participant ID..." 
+            placeholder="Search by Name, Email, or SPC ID..." 
             style="width: 280px; font-size: 13px;" 
           />
         </div>
@@ -3374,43 +3148,61 @@
           <table class="admin-roster-table" style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
             <thead>
               <tr style="border-bottom: 2px solid rgba(212, 175, 55, 0.3); color: var(--color-gold-champagne);">
-                <th style="padding: 0.75rem;">Ticket ID</th>
+                <th style="padding: 0.75rem;">SPC ID</th>
                 <th style="padding: 0.75rem;">Faculty Name</th>
-                <th style="padding: 0.75rem;">College Email</th>
+                <th style="padding: 0.75rem;">Email Address</th>
                 <th style="padding: 0.75rem;">Department</th>
                 <th style="padding: 0.75rem;">Wishlist</th>
                 <th style="padding: 0.75rem;">Reveal Status</th>
+                <th style="padding: 0.75rem; text-align: right;">Actions</th>
               </tr>
             </thead>
             <tbody id="admin-roster-tbody">
               ${participants.length === 0 ? `
                 <tr>
-                  <td colspan="6" style="padding: 2rem; text-align: center; color: #94a3b8;">
-                    No faculty participants registered yet. Share the website link for faculty to register!
+                  <td colspan="7" style="padding: 2rem; text-align: center; color: #94a3b8;">
+                    No faculty records added yet. Use <strong>Manage Faculty / Import Faculty</strong> above to upload your CSV file!
                   </td>
                 </tr>
-              ` : participants.map((p) => `
-                <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.07);">
-                  <td style="padding: 0.75rem; font-family: monospace; font-weight: 700; color: var(--color-gold-champagne);">${p.participant_id}</td>
-                  <td style="padding: 0.75rem; font-weight: 600; color: #ffffff;">${p.full_name}</td>
-                  <td style="padding: 0.75rem; color: #cbd5e1;">${p.email}</td>
-                  <td style="padding: 0.75rem; color: #94a3b8;">${p.department || "\u2014"}</td>
-                  <td style="padding: 0.75rem; color: #94a3b8; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${p.gift_preference || ""}">
-                    ${p.gift_preference || "\u2014"}
-                  </td>
-                  <td style="padding: 0.75rem;">
-                    ${p.has_revealed ? `
-                      <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; background: rgba(34, 197, 94, 0.15); color: #86efac; font-size: 11px;">
-                        \u2713 Revealed (${p.reveal_count || 1}x)
-                      </span>
-                    ` : `
-                      <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; background: rgba(148, 163, 184, 0.15); color: #94a3b8; font-size: 11px;">
-                        Pending
-                      </span>
-                    `}
-                  </td>
-                </tr>
-              `).join("")}
+              ` : participants.map((p) => {
+      const spcId = p.spc_id || p.participant_id;
+      const isActive = p.account_status !== "inactive";
+      return `
+                  <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.07);">
+                    <td style="padding: 0.75rem; font-family: monospace; font-weight: 700; color: var(--color-gold-champagne); white-space: nowrap;">
+                      ${escapeHtml(spcId)}
+                      ${!isActive ? '<span style="display:inline-block;margin-left:4px;font-size:10px;color:#fca5a5;">(Inactive)</span>' : ""}
+                    </td>
+                    <td style="padding: 0.75rem; font-weight: 600; color: #ffffff;">${escapeHtml(p.full_name)}</td>
+                    <td style="padding: 0.75rem; color: #cbd5e1;">${escapeHtml(p.email)}</td>
+                    <td style="padding: 0.75rem; color: #94a3b8;">${escapeHtml(p.department || "College Faculty")}</td>
+                    <td style="padding: 0.75rem; color: #94a3b8; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(p.gift_preference || "")}">
+                      ${escapeHtml(p.gift_preference || "\u2014")}
+                    </td>
+                    <td style="padding: 0.75rem;">
+                      ${p.has_revealed ? `
+                        <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; background: rgba(34, 197, 94, 0.15); color: #86efac; font-size: 11px;">
+                          \u2713 Revealed (${p.reveal_count || 1}x)
+                        </span>
+                      ` : `
+                        <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; background: rgba(148, 163, 184, 0.15); color: #94a3b8; font-size: 11px;">
+                          Pending
+                        </span>
+                      `}
+                    </td>
+                    <td style="padding: 0.75rem; text-align: right; white-space: nowrap;">
+                      <button type="button" class="btn-table-action btn-edit-faculty" data-faculty-id="${escapeHtml(p.id)}">
+                        Edit \u270F\uFE0F
+                      </button>
+                      ${canModifyRoster ? `
+                        <button type="button" class="btn-table-action btn-delete-faculty" data-faculty-id="${escapeHtml(p.id)}" data-faculty-name="${escapeHtml(p.full_name)}" style="margin-left: 0.35rem; border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;">
+                          Remove
+                        </button>
+                      ` : ""}
+                    </td>
+                  </tr>
+                `;
+    }).join("")}
             </tbody>
           </table>
         </div>
@@ -3428,7 +3220,7 @@
               </span>
             </div>
             <p style="font-size: 0.88rem; color: #cbd5e1; margin: 0; line-height: 1.5; max-width: 780px;">
-              Permanently clears generated Secret Santa pairings and reveal progress, returning the event to registration state. 
+              Permanently clears generated Secret Santa pairings and reveal progress, returning the event to intake state. 
               <strong>An automatic, verifiable database snapshot is saved before any deletion.</strong> 
               Administrator credentials, environment configuration, and database structures are never deleted.
             </p>
@@ -3456,10 +3248,134 @@
         });
       };
     }
+    const sampleCsvBtn = document.getElementById("btn-download-sample-csv");
+    if (sampleCsvBtn) {
+      sampleCsvBtn.onclick = () => {
+        const sample = [
+          "Faculty Name,Email Address,SPC ID",
+          "Anandhu,anandhu@college.edu,SPC001",
+          "Rahul,rahul@college.edu,SPC002",
+          "Anjali,anjali@college.edu,SPC003"
+        ].join("\r\n");
+        const blob = new Blob(["\uFEFF" + sample], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "faculty_import_template.csv";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      };
+    }
+    let stagedCsvText = null;
+    let stagedFileName = "";
+    const csvFileInput = document.getElementById("faculty-csv-file");
+    const previewCsvBtn = document.getElementById("btn-preview-csv");
+    const previewPanel = document.getElementById("faculty-import-preview-panel");
+    const resultPanel = document.getElementById("faculty-import-result-panel");
+    const runCsvPreview = async () => {
+      const file = csvFileInput?.files?.[0];
+      if (!file) {
+        showToast("Please select an Excel CSV file (.csv) first.", "error");
+        return;
+      }
+      try {
+        previewCsvBtn.disabled = true;
+        previewCsvBtn.innerHTML = '<span class="button-spinner"></span> Parsing CSV...';
+        if (resultPanel) resultPanel.style.display = "none";
+        const text = await file.text();
+        stagedCsvText = text;
+        stagedFileName = file.name;
+        const preview = await databaseService.previewFacultyCsv(text, file.name);
+        renderImportPreviewPanel(previewPanel, preview, file.name, event.drawLocked, async () => {
+          const confirmBtn = document.getElementById("btn-confirm-csv-import");
+          if (!confirmBtn) return;
+          try {
+            confirmBtn.disabled = true;
+            confirmBtn.innerHTML = '<span class="button-spinner"></span> Saving Valid Faculty...';
+            const result = await databaseService.confirmFacultyCsv(stagedCsvText, stagedFileName);
+            showToast(result.message, "success");
+            previewPanel.style.display = "none";
+            renderImportResultPanel(resultPanel, result);
+            const [updatedDash, updatedParts] = await Promise.all([
+              databaseService.getAdminDashboard(),
+              databaseService.getParticipants()
+            ]);
+            const tbody = document.getElementById("admin-roster-tbody");
+            if (tbody) {
+              renderAdminPanel(container, currentUser).then(() => {
+                const postResultPanel = document.getElementById("faculty-import-result-panel");
+                if (postResultPanel) renderImportResultPanel(postResultPanel, result);
+              });
+            } else if (updatedDash || updatedParts) {
+              renderAdminPanel(container, currentUser);
+            }
+          } catch (err) {
+            showToast(err.message, "error");
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = `Confirm & Save ${preview.validCount} Valid Record(s) \u2713`;
+          }
+        }, () => {
+          stagedCsvText = null;
+          if (csvFileInput) csvFileInput.value = "";
+          previewPanel.style.display = "none";
+        });
+      } catch (err) {
+        showToast(err.message, "error");
+        previewPanel.style.display = "block";
+        previewPanel.innerHTML = `
+        <div style="background: rgba(220, 38, 38, 0.16); border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 8px; padding: 0.9rem 1rem; color: #fecaca; font-size: 13px;">
+          \u26A0\uFE0F <strong>CSV Parse Error:</strong> ${escapeHtml(err.message)}
+        </div>
+      `;
+      } finally {
+        if (previewCsvBtn) {
+          previewCsvBtn.disabled = false;
+          previewCsvBtn.textContent = "Preview CSV Import \u{1F4CB}";
+        }
+      }
+    };
+    if (previewCsvBtn) {
+      previewCsvBtn.onclick = runCsvPreview;
+    }
+    if (csvFileInput) {
+      csvFileInput.onchange = () => {
+        if (csvFileInput.files && csvFileInput.files[0]) {
+          runCsvPreview();
+        }
+      };
+    }
+    const participantById = new Map(participants.map((p) => [String(p.id), p]));
+    document.querySelectorAll(".btn-edit-faculty").forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.getAttribute("data-faculty-id");
+        const faculty = participantById.get(String(id));
+        if (faculty) {
+          showEditFacultyModal(faculty, () => renderAdminPanel(container, currentUser));
+        }
+      };
+    });
+    document.querySelectorAll(".btn-delete-faculty").forEach((btn) => {
+      btn.onclick = async () => {
+        const id = btn.getAttribute("data-faculty-id");
+        const name = btn.getAttribute("data-faculty-name") || "this faculty member";
+        if (!confirm(`Remove ${name} from the faculty roster?`)) return;
+        try {
+          btn.disabled = true;
+          const res = await databaseService.deleteFaculty(id);
+          showToast(res.message, "success");
+          renderAdminPanel(container, currentUser);
+        } catch (err) {
+          showToast(err.message, "error");
+          btn.disabled = false;
+        }
+      };
+    });
     const closeRegBtn = document.getElementById("btn-admin-close-reg");
     if (closeRegBtn) {
       closeRegBtn.onclick = async () => {
-        if (!confirm(`Close registration for The Evergreen Express? Current eligible participants: ${count}. Once closed, you can generate the Secret Santa draw.`)) {
+        if (!confirm(`Close registration / finalize faculty roster for The Evergreen Express? Current eligible participants: ${count}. Once closed, you can generate the Secret Santa draw.`)) {
           return;
         }
         try {
@@ -3494,7 +3410,7 @@
     const generateDrawBtn = document.getElementById("btn-admin-generate-draw");
     if (generateDrawBtn) {
       generateDrawBtn.onclick = async () => {
-        if (!confirm(`Generate Secret Santa assignments for all ${count} verified participants? Every participant will be assigned exactly one recipient in a full derangement cycle with zero self-assignments.`)) {
+        if (!confirm(`Generate Secret Santa assignments for all ${count} approved faculty participants? Every participant will be assigned exactly one recipient in a full derangement cycle with zero self-assignments.`)) {
           return;
         }
         try {
@@ -3532,7 +3448,7 @@
     const startEventBtn = document.getElementById("btn-admin-start-event");
     if (startEventBtn) {
       startEventBtn.onclick = async () => {
-        if (!confirm("Start THE EVERGREEN EXPRESS? The event will become LIVE immediately and all registered faculty members will be able to access the Christmas Express and reveal their recipient.")) {
+        if (!confirm("Start THE EVERGREEN EXPRESS? The event will become LIVE immediately and all imported faculty members will be able to log in and reveal their recipient.")) {
           return;
         }
         try {
@@ -3586,6 +3502,224 @@
       };
     }
   }
+  function renderImportPreviewPanel(panel, preview, fileName, drawLocked, onConfirm, onCancel) {
+    if (!panel) return;
+    panel.style.display = "block";
+    const validRows = preview.validRows || [];
+    const rejectedRows = preview.rejectedRows || [];
+    panel.innerHTML = `
+    <div style="background: rgba(10, 18, 38, 0.85); border: 1px solid rgba(212, 175, 55, 0.4); border-radius: 10px; padding: 1.25rem;">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem;">
+        <div>
+          <h4 style="margin: 0; color: var(--color-gold-champagne); font-family: var(--font-display);">
+            CSV Import Preview \u2014 ${escapeHtml(fileName)}
+          </h4>
+          <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">
+            Total Rows: <strong>${preview.totalRows}</strong> \u2022
+            <span style="color: #86efac;">Ready to Import: <strong>${preview.validCount}</strong></span> \u2022
+            <span style="color: ${preview.rejectedCount > 0 ? "#fca5a5" : "#94a3b8"};">Rejected: <strong>${preview.rejectedCount}</strong></span>
+          </div>
+        </div>
+        <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+          <button type="button" id="btn-cancel-csv-preview" class="btn btn-secondary" style="padding: 0.55rem 1rem; font-size: 12px;">
+            Clear Preview
+          </button>
+          <button type="button" id="btn-confirm-csv-import" class="btn btn-primary" style="padding: 0.55rem 1.25rem; font-size: 12px;" ${validRows.length === 0 || drawLocked ? "disabled" : ""}>
+            Confirm & Save ${validRows.length} Valid Record(s) \u2713
+          </button>
+        </div>
+      </div>
+
+      ${validRows.length > 0 ? `
+        <div style="margin-bottom: ${rejectedRows.length > 0 ? "1rem" : "0"};">
+          <div style="font-size: 12px; font-weight: 600; color: #86efac; margin-bottom: 0.45rem;">
+            \u2713 Valid Records Ready to Save (${validRows.length})
+          </div>
+          <div style="max-height: 220px; overflow: auto; border: 1px solid rgba(34, 197, 94, 0.25); border-radius: 8px;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left;">
+              <thead>
+                <tr style="background: rgba(34, 197, 94, 0.1); color: #86efac;">
+                  <th style="padding: 0.5rem 0.65rem;">Row</th>
+                  <th style="padding: 0.5rem 0.65rem;">Faculty Name</th>
+                  <th style="padding: 0.5rem 0.65rem;">Email Address</th>
+                  <th style="padding: 0.5rem 0.65rem;">SPC ID</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${validRows.map((r) => `
+                  <tr style="border-top: 1px solid rgba(255, 255, 255, 0.06);">
+                    <td style="padding: 0.45rem 0.65rem; color: #94a3b8;">#${r.rowNumber}</td>
+                    <td style="padding: 0.45rem 0.65rem; color: #ffffff; font-weight: 600;">${escapeHtml(r.fullName)}</td>
+                    <td style="padding: 0.45rem 0.65rem; color: #cbd5e1;">${escapeHtml(r.email)}</td>
+                    <td style="padding: 0.45rem 0.65rem; font-family: monospace; color: var(--color-gold-champagne); font-weight: 700;">${escapeHtml(r.spcId)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ""}
+
+      ${rejectedRows.length > 0 ? `
+        <div>
+          <div style="font-size: 12px; font-weight: 600; color: #fca5a5; margin-bottom: 0.45rem;">
+            \u26A0\uFE0F Rejected Records (${rejectedRows.length}) \u2014 Will Be Skipped
+          </div>
+          <div style="max-height: 220px; overflow: auto; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left;">
+              <thead>
+                <tr style="background: rgba(239, 68, 68, 0.12); color: #fca5a5;">
+                  <th style="padding: 0.5rem 0.65rem;">Row</th>
+                  <th style="padding: 0.5rem 0.65rem;">Faculty Name</th>
+                  <th style="padding: 0.5rem 0.65rem;">Email Address</th>
+                  <th style="padding: 0.5rem 0.65rem;">SPC ID</th>
+                  <th style="padding: 0.5rem 0.65rem;">Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rejectedRows.map((r) => `
+                  <tr style="border-top: 1px solid rgba(255, 255, 255, 0.06);">
+                    <td style="padding: 0.45rem 0.65rem; color: #94a3b8;">#${r.rowNumber}</td>
+                    <td style="padding: 0.45rem 0.65rem; color: #e2e8f0;">${escapeHtml(r.fullName || "\u2014")}</td>
+                    <td style="padding: 0.45rem 0.65rem; color: #cbd5e1;">${escapeHtml(r.email || "\u2014")}</td>
+                    <td style="padding: 0.45rem 0.65rem; font-family: monospace; color: #fde047;">${escapeHtml(r.spcId || "\u2014")}</td>
+                    <td style="padding: 0.45rem 0.65rem; color: #fca5a5;">${escapeHtml(r.reason)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ""}
+    </div>
+  `;
+    document.getElementById("btn-cancel-csv-preview").onclick = onCancel;
+    const confirmBtn = document.getElementById("btn-confirm-csv-import");
+    if (confirmBtn) confirmBtn.onclick = onConfirm;
+  }
+  function renderImportResultPanel(panel, result) {
+    if (!panel) return;
+    panel.style.display = "block";
+    const rejected = result.rejectedRecords || [];
+    panel.innerHTML = `
+    <div style="background: rgba(15, 28, 56, 0.9); border: 1px solid ${result.importedCount > 0 ? "rgba(34, 197, 94, 0.45)" : "rgba(245, 158, 11, 0.45)"}; border-radius: 10px; padding: 1.15rem;">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: ${rejected.length > 0 ? "0.85rem" : "0"};">
+        <div style="font-size: 13.5px; color: #ffffff;">
+          <strong style="color: #86efac;">\u2713 Import Complete:</strong>
+          Saved <strong>${result.importedCount}</strong> faculty member(s) \u2022 Rejected <strong>${result.rejectedCount}</strong> record(s).
+        </div>
+        <button type="button" id="btn-dismiss-import-result" class="btn btn-secondary" style="padding: 0.3rem 0.7rem; font-size: 11px;">
+          Dismiss
+        </button>
+      </div>
+      ${rejected.length > 0 ? `
+        <div style="max-height: 180px; overflow: auto; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: left;">
+            <thead>
+              <tr style="background: rgba(239, 68, 68, 0.12); color: #fca5a5;">
+                <th style="padding: 0.45rem 0.65rem;">Row</th>
+                <th style="padding: 0.45rem 0.65rem;">Faculty</th>
+                <th style="padding: 0.45rem 0.65rem;">SPC ID</th>
+                <th style="padding: 0.45rem 0.65rem;">Rejection Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rejected.map((r) => `
+                <tr style="border-top: 1px solid rgba(255, 255, 255, 0.06);">
+                  <td style="padding: 0.4rem 0.65rem; color: #94a3b8;">#${r.rowNumber}</td>
+                  <td style="padding: 0.4rem 0.65rem; color: #e2e8f0;">${escapeHtml(r.fullName || r.email || "\u2014")}</td>
+                  <td style="padding: 0.4rem 0.65rem; font-family: monospace; color: #fde047;">${escapeHtml(r.spcId || "\u2014")}</td>
+                  <td style="padding: 0.4rem 0.65rem; color: #fca5a5;">${escapeHtml(r.reason)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      ` : ""}
+    </div>
+  `;
+    document.getElementById("btn-dismiss-import-result").onclick = () => {
+      panel.style.display = "none";
+    };
+  }
+  function showEditFacultyModal(faculty, onUpdated) {
+    let modal = document.getElementById("edit-faculty-modal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "edit-faculty-modal";
+      modal.className = "modal-backdrop active";
+      document.body.appendChild(modal);
+    }
+    const spcIdVal = faculty.spc_id || faculty.participant_id || "";
+    modal.classList.add("active");
+    modal.innerHTML = `
+    <div class="modal-window" style="max-width: 500px;">
+      <button id="btn-close-edit-faculty" class="modal-close-btn">&times;</button>
+      <div class="modal-header" style="margin-bottom: 1.25rem;">
+        <div style="font-size: 1.75rem; margin-bottom: 0.35rem;">\u270F\uFE0F</div>
+        <h2>Update Faculty Details</h2>
+        <p class="modal-subtitle">Modify approved faculty record in PostgreSQL</p>
+      </div>
+      <form id="form-edit-faculty">
+        <div class="form-group">
+          <label class="form-label" for="edit-faculty-name">Faculty Name</label>
+          <input type="text" id="edit-faculty-name" class="form-input" value="${escapeHtml(faculty.full_name)}" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="edit-faculty-email">Email Address</label>
+          <input type="email" id="edit-faculty-email" class="form-input" value="${escapeHtml(faculty.email)}" required />
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+          <div class="form-group">
+            <label class="form-label" for="edit-faculty-spc-id">Official SPC ID</label>
+            <input type="text" id="edit-faculty-spc-id" class="form-input" value="${escapeHtml(spcIdVal)}" required style="font-family: monospace; text-transform: uppercase;" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="edit-faculty-status">Account Status</label>
+            <select id="edit-faculty-status" class="form-select">
+              <option value="active" ${faculty.account_status !== "inactive" ? "selected" : ""}>Active</option>
+              <option value="inactive" ${faculty.account_status === "inactive" ? "selected" : ""}>Inactive</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="edit-faculty-dept">Department</label>
+          <input type="text" id="edit-faculty-dept" class="form-input" value="${escapeHtml(faculty.department || "College Faculty")}" />
+        </div>
+        <div style="display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 1.25rem;">
+          <button type="button" id="btn-cancel-edit-faculty" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-save-edit-faculty" class="btn btn-primary">Save Changes \u2713</button>
+        </div>
+      </form>
+    </div>
+  `;
+    const close = () => modal.classList.remove("active");
+    document.getElementById("btn-close-edit-faculty").onclick = close;
+    document.getElementById("btn-cancel-edit-faculty").onclick = close;
+    document.getElementById("form-edit-faculty").onsubmit = async (e) => {
+      e.preventDefault();
+      const saveBtn = document.getElementById("btn-save-edit-faculty");
+      const payload = {
+        fullName: document.getElementById("edit-faculty-name").value.trim(),
+        email: document.getElementById("edit-faculty-email").value.trim().toLowerCase(),
+        spcId: document.getElementById("edit-faculty-spc-id").value.trim().toUpperCase(),
+        accountStatus: document.getElementById("edit-faculty-status").value,
+        department: document.getElementById("edit-faculty-dept").value.trim() || "College Faculty"
+      };
+      try {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = '<span class="button-spinner"></span> Saving...';
+        const res = await databaseService.updateFaculty(faculty.id, payload);
+        showToast(res.message, "success");
+        close();
+        if (onUpdated) onUpdated();
+      } catch (err) {
+        showToast(err.message, "error");
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save Changes \u2713";
+      }
+    };
+  }
   function showPairingsModal(assignments) {
     let modal = document.getElementById("pairings-modal");
     if (!modal) {
@@ -3621,11 +3755,11 @@
             ` : assignments.map((a) => `
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
                 <td style="padding: 0.6rem;">
-                  <strong>${a.giver_name}</strong> <span style="font-family: monospace; color: var(--color-gold-champagne);">(${a.giver_id})</span>
+                  <strong>${escapeHtml(a.giver_name)}</strong> <span style="font-family: monospace; color: var(--color-gold-champagne);">(${escapeHtml(a.giver_id)})</span>
                 </td>
                 <td style="padding: 0.6rem; text-align: center; color: var(--color-gold-champagne);">\u2794</td>
                 <td style="padding: 0.6rem;">
-                  <strong>${a.recipient_name}</strong> <span style="font-family: monospace; color: var(--color-gold-champagne);">(${a.recipient_id})</span>
+                  <strong>${escapeHtml(a.recipient_name)}</strong> <span style="font-family: monospace; color: var(--color-gold-champagne);">(${escapeHtml(a.recipient_id)})</span>
                 </td>
                 <td style="padding: 0.6rem;">
                   ${a.is_revealed ? '<span style="color: #4ade80;">\u2713 Revealed</span>' : '<span style="color: #94a3b8;">Unrevealed</span>'}
@@ -3686,10 +3820,10 @@
       <div style="margin-bottom: 1.25rem; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 12px;">
         <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 13px; color: #ffffff; cursor: pointer;">
           <input type="checkbox" id="reset-include-participants" />
-          <span>Also delete registered participant accounts (Full Reset)</span>
+          <span>Also delete imported faculty accounts (Full Reset)</span>
         </label>
         <span style="display: block; font-size: 11px; color: #94a3b8; margin-top: 4px; margin-left: 24px;">
-          Unchecked (Recommended): Preserves faculty passenger tickets. Checked: Deletes participants too.
+          Unchecked (Recommended): Preserves faculty SPC ID records. Checked: Deletes faculty records too.
         </span>
       </div>
 
@@ -3967,9 +4101,9 @@
       }
     }
     async renderLandingView() {
-      const event = await databaseService.getEventState();
-      const participants = await databaseService.getParticipants();
-      const isRegistrationOpen = event.registrationOpen !== false;
+      const statusData = await databaseService.getPublicStatus();
+      const isEventActive = (statusData.eventStatus || "").toLowerCase() === "active";
+      const facultyCount = statusData.facultyCount || 0;
       this.mainContent.innerHTML = `
       <section class="landing-section">
         <div class="hero-content-box">
@@ -3990,19 +4124,16 @@
           </p>
 
           <div class="hero-actions" style="display: flex; justify-content: center; gap: 1.25rem; flex-wrap: wrap;">
-            <button id="btn-hero-login" class="btn btn-primary" style="font-size: 1.1rem; padding: 0.85rem 2.5rem; letter-spacing: 1.5px; box-shadow: 0 0 25px rgba(212, 175, 55, 0.5);">
+            <button id="btn-hero-login" class="btn btn-primary" style="font-size: 1.1rem; padding: 0.85rem 2.75rem; letter-spacing: 1.5px; box-shadow: 0 0 25px rgba(212, 175, 55, 0.5);">
               LOGIN
-            </button>
-            <button id="btn-hero-register" class="btn btn-secondary" style="font-size: 1.1rem; padding: 0.85rem 2.5rem; letter-spacing: 1.5px;">
-              REGISTER
             </button>
           </div>
 
           <div class="event-status-pill" style="margin-top: 2rem;">
-            <span class="status-dot-pulse ${isRegistrationOpen ? "" : "closed"}"></span>
+            <span class="status-dot-pulse ${isEventActive ? "" : "closed"}"></span>
             <span>
-              Registration: <strong style="color: ${isRegistrationOpen ? "#22c55e" : "#f59e0b"};">${isRegistrationOpen ? "OPEN" : "CLOSED"}</strong>
-              \u2022 ${participants.length} Faculty Members Joined
+              Event Status: <strong style="color: ${isEventActive ? "#22c55e" : "#f59e0b"};">${isEventActive ? "LIVE" : "PREPARING"}</strong>
+              \u2022 ${facultyCount} Faculty Members Joined
             </span>
           </div>
 
@@ -4016,29 +4147,19 @@
       if (loginBtn) {
         loginBtn.addEventListener("click", () => openAuthModal("login"));
       }
-      const regBtn = document.getElementById("btn-hero-register");
-      if (regBtn) {
-        regBtn.addEventListener("click", () => {
-          if (isRegistrationOpen) {
-            openAuthModal("register");
-          } else {
-            showToast("Registration is closed. Please log in with your Participant ID.", "info");
-            openAuthModal("login");
-          }
-        });
-      }
     }
     onEventStateUpdate(eventState) {
       const currentUser = authService.getCurrentUser();
       if (!currentUser) {
         const pill = document.querySelector(".event-status-pill");
         if (pill) {
-          databaseService.getParticipants().then((p) => {
+          databaseService.getPublicStatus().then((statusData) => {
+            const isEventActive = (statusData.eventStatus || eventState.status || "").toLowerCase() === "active";
             pill.innerHTML = `
-            <span class="status-dot-pulse ${eventState.registrationOpen ? "" : "closed"}"></span>
+            <span class="status-dot-pulse ${isEventActive ? "" : "closed"}"></span>
             <span>
-              Registration: <strong style="color: ${eventState.registrationOpen ? "#22c55e" : "#f59e0b"};">${eventState.registrationOpen ? "OPEN" : "CLOSED"}</strong>
-              \u2022 ${p.length} Faculty Members Joined
+              Event Status: <strong style="color: ${isEventActive ? "#22c55e" : "#f59e0b"};">${isEventActive ? "LIVE" : "PREPARING"}</strong>
+              \u2022 ${statusData.facultyCount || 0} Faculty Members Joined
             </span>
           `;
           });

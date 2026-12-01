@@ -62,7 +62,7 @@ it('displays "YOUR SECRET SANTA IS..." headline in Participant ID stage', () => 
 
 it('reveals real database participant ID in glowing monospace typography', () => {
   assert(revealJs.includes('${recipientId}'), 'Dynamic recipientId insertion missing in revealModal.js');
-  assert(revealJs.includes('Assigned Participant ID'), 'Assigned Participant ID label missing');
+  assert(revealJs.includes('Assigned Official SPC ID') || revealJs.includes('Assigned Participant ID'), 'Assigned Official SPC ID label missing');
   assert(revealJs.includes('🔒 Confidential Station Assignment'), 'Confidential station badge missing');
 });
 

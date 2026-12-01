@@ -15,7 +15,8 @@ router.get('/dashboard', requireParticipant, async (req, res) => {
     // Execute initial profile, event status, and reveal lookups in parallel
     const [userRes, eventRes, revealRes] = await Promise.all([
       query(
-        `SELECT id, participant_id, full_name, email, department, gift_preference 
+        `SELECT id, COALESCE(spc_id, participant_id) as participant_id, COALESCE(spc_id, participant_id) as spc_id,
+                full_name, email, department, gift_preference 
          FROM participants 
          WHERE id = $1`,
         [participantId]
@@ -47,7 +48,7 @@ router.get('/dashboard', requireParticipant, async (req, res) => {
     let assignedRecipient = null;
     if (event.event_status === 'active' && hasRevealedName) {
       const assignRes = await query(
-        `SELECT r.participant_id as recipient_participant_id, 
+        `SELECT COALESCE(r.spc_id, r.participant_id) as recipient_participant_id, 
                 r.full_name as recipient_name, 
                 r.department as recipient_department, 
                 r.gift_preference as recipient_gift_preference

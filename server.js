@@ -64,22 +64,8 @@ const authLimiter = rateLimit({
   },
 });
 
-// Rate Limiting for OTP Verification Code Requests
-const otpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20, // max 20 verification requests per 15 minutes per IP
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many verification requests from this network. Please wait a few minutes before trying again.',
-  },
-});
-
 app.use('/api/auth/login', authLimiter);
 app.use('/api/admin/login', authLimiter);
-app.use('/api/auth/register-request-otp', otpLimiter);
-app.use('/api/auth/resend-otp', otpLimiter);
 
 // API Endpoints
 app.use('/api/auth', authRouter);
@@ -132,25 +118,27 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start Server
+// Start Server (unless imported by automated test runner with SKIP_SERVER_LISTEN=true)
 const HOST = process.env.HOST || '0.0.0.0';
-app.listen(PORT, HOST, async () => {
-  console.log('\n🎄 =============================================================');
-  console.log(`   THE EVERGREEN EXPRESS — A SECRET CHRISTMAS JOURNEY`);
-  console.log(`   Server running on http://localhost:${PORT}`);
-  console.log(`   Accessible at: http://127.0.0.1:${PORT} (bound to ${HOST})`);
-  console.log(`   Environment: ${process.env.NODE_ENV || 'development'}`);
-  try {
-    const dbStatus = await testConnection();
-    if (dbStatus.success) {
-      console.log(`   Database: Connected to Supabase PostgreSQL (${dbStatus.database})`);
-    } else {
-      console.warn(`   Database Status: ${dbStatus.error}`);
+if (process.env.SKIP_SERVER_LISTEN !== 'true') {
+  app.listen(PORT, HOST, async () => {
+    console.log('\n🎄 =============================================================');
+    console.log(`   THE EVERGREEN EXPRESS — A SECRET CHRISTMAS JOURNEY`);
+    console.log(`   Server running on http://localhost:${PORT}`);
+    console.log(`   Accessible at: http://127.0.0.1:${PORT} (bound to ${HOST})`);
+    console.log(`   Environment: ${process.env.NODE_ENV || 'development'}`);
+    try {
+      const dbStatus = await testConnection();
+      if (dbStatus.success) {
+        console.log(`   Database: Connected to Supabase PostgreSQL (${dbStatus.database})`);
+      } else {
+        console.warn(`   Database Status: ${dbStatus.error}`);
+      }
+    } catch (err) {
+      console.warn(`   Database connection check error: ${err.message}`);
     }
-  } catch (err) {
-    console.warn(`   Database connection check error: ${err.message}`);
-  }
-  console.log('=============================================================\n');
-});
+    console.log('=============================================================\n');
+  });
+}
 
 export default app;
